@@ -153,11 +153,19 @@ resource "aws_acm_certificate_validation" "edge" {
 # Grey (DNS only), on purpose: clients reach the ALB and see its ACM certificate,
 # so there is no second TLS hop to configure. The ALB does not exist until the
 # first Ingress is synced, which is why this is empty on the first apply.
+# The record became one-per-hostname. Without this the existing app1 record
+# would be destroyed and recreated, which is a needless few seconds of NXDOMAIN
+# on the name staging is served from.
+moved {
+  from = cloudflare_dns_record.app[0]
+  to   = cloudflare_dns_record.app["app1.foonix.net"]
+}
+
 resource "cloudflare_dns_record" "app" {
-  count = var.alb_hostname == "" ? 0 : 1
+  for_each = var.alb_hostname == "" ? toset([]) : toset(var.app_hostnames)
 
   zone_id = data.cloudflare_zone.edge.zone_id
-  name    = var.app_hostname
+  name    = each.value
   type    = "CNAME"
   content = var.alb_hostname
   ttl     = 300
