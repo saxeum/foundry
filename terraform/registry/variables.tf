@@ -27,3 +27,9 @@ variable "apps" {
   type        = list(string)
   default     = ["app1"]
 }
+
+variable "argo_repo" {
+  description = "Repository that resolves registry commits to image digests. Its main branch may describe images here and nothing else."
+  type        = string
+  default     = "foundry-argo"
+}

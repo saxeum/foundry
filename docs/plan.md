@@ -136,12 +136,17 @@ web: true                      # false omits the SPA source
 database: app1
 owners: [saxeum]
 image:
-  api: sha256:48dc4860202a...  # the deploy: bump this line and merge
-  web: sha256:bc670d347161...
+  api: e54c26f7b26c...         # the deploy: the commit whose build runs
+  web: 7acad192bb4d...
+digest:                        # resolved from image.*, never typed by hand
+  api: sha256:48dc4860202a...
+  web: sha256:bc670d34716...
 ```
 
-The digest lives here and nowhere else. It reaches the chart as a parameter,
-which beats a valueFile, so an app's `deploy/` cannot disagree with it.
+The human-facing value is a commit, because that is what a person reviews. The
+resolver turns it into the digest the chart renders, which reaches the chart as
+a parameter that beats a valueFile — so the deployed value is both readable and
+immutable, and neither field can be edited without the other being checked.
 
 ### 4.2 App values: three keys only
 

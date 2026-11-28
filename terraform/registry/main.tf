@@ -172,3 +172,56 @@ resource "aws_iam_role_policy" "push" {
   role   = aws_iam_role.push[each.key].id
   policy = data.aws_iam_policy_document.push[each.key].json
 }
+
+# The Argo repository resolves a registry entry's declared commit to the digest
+# that commit's build published, and commits the answer. That needs to read this
+# account's repositories and nothing else: not push, not pull the layers, not
+# touch anything outside the app repositories.
+#
+# Its subject is foundry-argo's main, so no other repository — and no pull
+# request — can assume it.
+data "aws_iam_policy_document" "resolve_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+
+      values = [
+        "repo:${var.github_owner}/${var.argo_repo}:ref:refs/heads/main",
+        "repo:${var.github_owner}@${var.github_owner_id}/${var.argo_repo}@*:ref:refs/heads/main",
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role" "resolve" {
+  name               = "${var.project}-argo-resolve"
+  assume_role_policy = data.aws_iam_policy_document.resolve_assume.json
+}
+
+data "aws_iam_policy_document" "resolve" {
+  statement {
+    sid       = "DescribeAppImages"
+    actions   = ["ecr:DescribeImages"]
+    resources = ["arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/${var.project}-*"]
+  }
+}
+
+resource "aws_iam_role_policy" "resolve" {
+  name   = "${var.project}-argo-resolve"
+  role   = aws_iam_role.resolve.id
+  policy = data.aws_iam_policy_document.resolve.json
+}
