@@ -14,7 +14,7 @@ It also owns the GitHub Actions OIDC provider, in one of two modes:
 
 Check which case you are in before applying; the command is in
 `docs/runbooks/bootstrap-platform.md`. On this account the provider was deleted
-with the godough teardown on 2026-11-28, so the default (`true`) is correct. Use
+with the legacy teardown on 2026-11-28, so the default (`true`) is correct. Use
 `false` only when the preflight finds one.
 
 It does not create GuardDuty or CloudTrail. Those are in `terraform/account`, a
@@ -51,4 +51,4 @@ bucket itself is what makes every other stack durable.
 
 - No VPC, cluster, database, registry or edge. Those are separate stacks.
 - No second OIDC provider, GuardDuty detector or CloudTrail trail.
-- No resource named `godough-*`.
+- No resource named after the legacy project.

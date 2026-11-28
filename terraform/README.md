@@ -1,7 +1,7 @@
 # terraform
 
 Nine stacks, one state bucket, one apply order. The existing AWS account, with
-no dependency on the godough residue; the rules are in `docs/plan.md` §7.0.
+no dependency on the legacy project's residue; the rules are in `docs/plan.md` §7.0.
 
 ## Order
 

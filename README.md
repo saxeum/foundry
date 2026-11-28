@@ -2,12 +2,12 @@
 
 The platform: Terraform, one generic Helm chart, the Argo CD tree, the runtime
 Go module, the app template and the operational baseline. `app1` is the
-reference application built on it. `godough` is the application the platform was
-extracted from; it is frozen and nothing here imports it.
+reference application built on it. The legacy application is what the platform
+was extracted from; it is frozen and nothing here imports it.
 
 **Status:** plan approved 2026-11-28. P1 (Terraform) in progress. Same AWS
-account as `godough`; see [`docs/plan.md`](docs/plan.md) §7.0 for the coexistence
-rules.
+account as the legacy app; see [`docs/plan.md`](docs/plan.md) §7.0 for the
+coexistence rules.
 
 Start here: [`docs/plan.md`](docs/plan.md).
 
@@ -37,7 +37,7 @@ gate.
 |---|---|---|
 | `foundry` | platform | this repository |
 | `app1` | reference snippet app, instantiated from `templates/app` | not created yet |
-| `godough` | legacy implementation, source material | frozen |
+| the legacy app | implementation the platform came from, source material | frozen |
 
 ## Configuration
 

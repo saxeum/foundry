@@ -211,14 +211,14 @@ terraform -chdir=terraform/network apply
 
 Expected: `Apply complete` with the VPC, 4 subnets, IGW, NAT, EIP, 2 route
 tables, 2 security groups, flow log and its IAM role. The VPC is
-`10.20.0.0/16`; a plan that wants to change an existing `godough-*` VPC is wrong.
+`10.20.0.0/16`; a plan that wants to change an existing legacy-project VPC is wrong.
 
 ---
 
 ## 6. Account detection
 
 Creates GuardDuty and a multi-region management-events trail with its KMS key and
-S3 bucket. This is what the account no longer has after the godough teardown.
+S3 bucket. This is what the account no longer has after the legacy teardown.
 
 ```
 terraform -chdir=terraform/account plan
@@ -517,7 +517,7 @@ is on by design; turn it off deliberately.
 9. Destroy `bootstrap` last. Its state is local; the bucket it created is the
    only thing that must outlive every other stack until they are gone.
 
-Do not delete `godough-*` residue from foundry. It is not foundry's.
+Do not delete the legacy project's residue from foundry. It is not foundry's.
 
 ---
 
@@ -531,9 +531,9 @@ The same procedure, with three changes:
 | GuardDuty detector or CloudTrail exists | import in `terraform/account`, or skip that stack with a recorded decision; never create a second |
 | A `10.20.0.0/16` VPC exists | stop; pick another CIDR, do not adopt or peer it |
 
-At 2026-11-28 the godough teardown completed: the OIDC provider, the
+At 2026-11-28 the legacy teardown completed: the OIDC provider, the
 `10.42.0.0/16` VPC, the ECR repositories and the S3 buckets are gone. Two
-godough KMS keys remain in `PendingDeletion` until 2026-12-28 and cannot be
+KMS keys of the legacy project remain in `PendingDeletion` until 2026-12-28 and cannot be
 used. The preflight in step 1 is still the authority on the day you run it: a
 teardown can be mid-flight, and the account belongs to more than one project.
 
@@ -546,7 +546,7 @@ teardown can be mid-flight, and the account belongs to more than one project.
 | `EntityAlreadyExists` on the OIDC provider | one provider per URL per account | set `manage_oidc_provider=false`, or import |
 | `BucketAlreadyOwnedByYou` | the state bucket name is taken | destroy the old bucket or change `project` |
 | `Backend initialization required` on `plan` | `backend.hcl` missing or wrong | step 4 |
-| Plan wants to change a `godough-*` resource | wrong account or wrong state | stop; the stacks are independent |
+| Plan wants to change a legacy-project resource | wrong account or wrong state | stop; the stacks are independent |
 | `kubectl` hangs on the tunnel | endpoint is private and the forward died | restart step 13; check the bastion SG |
 | Certificate `PENDING_VALIDATION` | Cloudflare record not created or proxied | DNS only, `proxied = false` |
 | App Ingress no hostname | LBC not running or subnet tags missing | `kubectl -n kube-system logs deploy/aws-load-balancer-controller` |

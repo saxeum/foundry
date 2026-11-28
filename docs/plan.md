@@ -2,14 +2,14 @@
 
 **Status:** draft 0.1 · 2026-11-27
 **Owner:** saxeum
-**Repos:** `foundry` (this), `app1` (reference app), `godough` (legacy, frozen)
+**Repos:** `foundry` (this), `app1` (reference app), the legacy repository (frozen)
 
 This file states the plan and the decisions. Evidence for a phase — the command
 output and the SHA it ran against — belongs in the PR or comment that closed it,
 not here. When a decision changes, change it here; do not leave a comment saying
 so.
 
-`godough` is the application the platform was extracted from. It is frozen at its
+The legacy application is what the platform was extracted from. It is frozen at its
 current HEAD and nothing in `foundry` imports, vendors or submodules it. Files
 are copied in, reviewed and adapted; history is not shared.
 
@@ -92,7 +92,7 @@ credentials or platform secrets.
 | Thing | Convention | Example |
 |---|---|---|
 | Platform repo | `foundry` | `~/soper/foundry`, `github.com/saxeum/foundry` |
-| App repos | the product name | `app1`, `godough` |
+| App repos | the product name | `app1`, and the legacy repository |
 | Go module | `github.com/saxeum/foundry/go` (nested, tag `go/vX.Y.Z`) | — |
 | Chart release | platform semver tag `vX.Y.Z` | `v0.4.0` |
 | Chart names | generic | `app-api`, `app-web` |
@@ -291,17 +291,17 @@ CA bundle, the database bootstrap, the owner credential.
 
 ## 7. Terraform
 
-### 7.0 Same account, now empty of godough
+### 7.0 Same account, now empty of the legacy project
 
-foundry runs in the **existing** AWS account. The godough teardown completed on
-2026-11-28: a re-query found no godough EKS, RDS or ECR in any region,
+foundry runs in the **existing** AWS account. The legacy teardown completed on
+2026-11-28: a re-query found no legacy EKS, RDS or ECR in any region,
 no VPC `10.42.0.0/16`, no ECR repositories, no S3 buckets and no GitHub OIDC
 provider. What remains is:
 
 | Remnant | State | Foundry response |
 |---|---|---|
-| Two KMS keys tagged `Project=godough` | `PendingDeletion` until 2026-12-28 | left to expire; they cannot be used |
-| NAT `godough-nat` | `deleted` | a tombstone; no action |
+| Two KMS keys tagged for the legacy project | `PendingDeletion` until 2026-12-28 | left to expire; they cannot be used |
+| The legacy NAT gateway | `deleted` | a tombstone; no action |
 | Default VPC `172.31.0.0/16` | present | left alone |
 | Other projects (`zuchat` ECS, `yambo` secrets, `eks-dev` RDS groups) | present, tagged `ManagedBy=terraform` | not foundry's; not touched |
 
@@ -310,7 +310,7 @@ Rules:
 - **Foundry creates its own account-global controls.** The GitHub OIDC provider
   (`manage_oidc_provider = true`, the default), GuardDuty and CloudTrail. The
   switch stays because a brownfield account can already have the provider.
-- **No foundry resource is named `godough-*`**, and no foundry stack deletes or
+- **No foundry resource carries the legacy project's name**, and no foundry stack deletes or
   adopts another project's resources.
 - **The VPC is foundry's own**, `10.20.0.0/16`; the default VPC is untouched.
 - **The blast radius is the account.** One administrator role reaches
@@ -362,7 +362,7 @@ with the master credential read from Secrets Manager. It is idempotent and:
 
 The master credential never reaches the cluster. The owner DSN reaches it only
 through External Secrets, scoped to the app's database, with rotation enabled.
-This is the fix for godough's long-lived master DSN (SEC-TODO D2), not a port of it.
+This is the fix for the legacy app's long-lived master DSN (SEC-TODO D2), not a port of it.
 
 ### 7.4 Registry
 
@@ -421,8 +421,8 @@ Two charts, generic, no app names in them.
 - Every container: nonroot, `seccompProfile: RuntimeDefault`,
   `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, capabilities
   dropped.
-- `image.digest` is required; a tag alone fails the template. Same guard as
-  godough, kept.
+- `image.digest` is required; a tag alone fails the template. Same guard as the
+  legacy template, kept.
 - `automountServiceAccountToken: false` unless the app declares an IRSA role.
 - The chart refuses to render an `external` tier with fewer than two replicas or
   without a PDB.
@@ -669,7 +669,7 @@ description.
   for dev/staging, 30 for external. Restore is a runbook with a drill, not a
   checkbox.
 - **Retention**: sessions 7 days absolute, expired rows swept by a CronJob;
-  snippet expiry enforced in the service from day one (#12 in godough was
+  snippet expiry enforced in the service from day one (#12 in the legacy app was
   deferred; it is a contract here); account deletion and data export are
   requirements for the external tier.
 
@@ -705,9 +705,9 @@ sized for the platform, not just the app. A `t3.small` is not enough.
 
 ---
 
-## 14. Migration from godough
+## 14. Migration from the legacy app
 
-| godough | foundry / app1 | How |
+| legacy app | foundry / app1 | How |
 |---|---|---|
 | `internal/config`, lifecycle, request ID, access log, recoverer, deadline, probes, migrate runner | `foundry/go` | copy, remove domain references, add metrics |
 | `internal/{domain,service,repository,transport}`, `spec`, `ui`, `migrations` | `app1` | copy, change module path, add `/metrics`, add expiry filtering |
@@ -718,12 +718,12 @@ sized for the platform, not just the app. A `t3.small` is not enough.
 | `db/bootstrap.sql` | `scripts/onboard-app.sh` | rewrite: per-app DB + roles, no master DSN in the cluster |
 | `scripts/e2e.sh` | `templates/app/scripts/e2e.sh` | copy |
 | `nginx/lb.conf` | app-local `compose` only | stays in the app |
-| `docs/{TODO,SEC-TODO,security-review}.md` | platform docs | rewrite; godough's copies are historical |
-| `godough` itself | untouched | frozen |
+| `docs/{TODO,SEC-TODO,security-review}.md` | platform docs | rewrite; the legacy copies are historical |
+| the legacy app itself | untouched | frozen |
 
 What is deliberately **not** carried over: the count-mode WAF default (the
 external tier blocks), the long-lived owner DSN, the single replica, the
-`godough_*` names, the stale backlog docs, the 471 snippet references.
+the legacy per-app database naming, the stale backlog docs, the 471 snippet references.
 
 ---
 
@@ -745,7 +745,7 @@ Expect only the four files above and this plan.
 
 ### P1 — Terraform
 
-Copy and adapt godough's stacks into `terraform/`: `bootstrap`, `account`,
+Copy and adapt the legacy stacks into `terraform/`: `bootstrap`, `account`,
 `alerts`, `network`, `data`, `cluster`, `registry`, `edge`, `argocd`. State
 bucket first; every other stack reads it. The same-account preflight comes
 before any apply.
@@ -826,7 +826,7 @@ Expect both clean. The tests cover the handlers, guards, probes, metrics,
 config, pool and the migration unit tests; the database migration tests run when
 `TEST_DATABASE_URL_OWNER` is set and skip under `-short`.
 
-`godough` is not a drop-in swap: the module exposes a smaller API on purpose.
+The legacy app is not a drop-in swap: the module exposes a smaller API on purpose.
 The integration proof is P5/P6, where the template and app1 consume it.
 
 ### P5 — template
@@ -845,7 +845,7 @@ pinned chart with no edits beyond the app name.
 ### P6 — app1
 
 Instantiate `~/soper/app1` from the template; copy the snippet domain from
-`godough`; onboarding script; first image; dev sync; staging promotion.
+the legacy app; onboarding script; first image; dev sync; staging promotion.
 
 ```
 make test
@@ -912,14 +912,14 @@ can fail.
 | DR-003 | App values limited to `image`, `app`, `platform` | Envelope cannot be overridden silently | free-form values (review cannot catch it) |
 | DR-004 | Dev digest auto-merged on one path; staging/prod human | Velocity without weakening review | bot push to `main` (bypasses review) |
 | DR-005 | `foundry/go` nested module | Security fixes propagate; two repos stay two | copy the code (drift) |
-| DR-006 | ESO + per-app roles; no master DSN in cluster | Rotation, least privilege | master DSN in a Secret (godough D2) |
+| DR-006 | ESO + per-app roles; no master DSN in cluster | Rotation, least privilege | master DSN in a Secret (the legacy D2) |
 | DR-007 | Tiers as value overlays, same image | The platform's promise is testable | separate images (unverifiable) |
 | DR-008 | kube-prometheus-stack + Fluent Bit + SNS | Portable, standard, one install | CloudWatch EMF (lock-in), AMP/AMG (cost) |
 | DR-009 | One namespace per app per env; AppProject per app | The only real tenancy boundary | one namespace (no isolation) |
 | DR-010 | dev+staging one account/cluster; prod deferred | No mechanism without a user | three accounts today (cost, no customer) |
 | DR-011 | Chart consumed from the git tag (public repo) | No chart registry, no token refresh | OCI in ECR + CronJob (more moving parts) |
 | DR-012 | WAF count in dev/staging, block in external | Read the logs before blocking | block everywhere (launch risk) |
-| DR-013 | Same AWS account, now empty of godough; foundry creates its own OIDC provider, GuardDuty and CloudTrail; `manage_oidc_provider` remains for brownfield | No new account; the old controls are gone | a new account (cost, no customer), a second provider (fails) |
+| DR-013 | Same AWS account, now empty of the legacy project; foundry creates its own OIDC provider, GuardDuty and CloudTrail; `manage_oidc_provider` remains for brownfield | No new account; the old controls are gone | a new account (cost, no customer), a second provider (fails) |
 | DR-014 | Foundry VPC `10.20.0.0/16`, no peering | No overlap with the `10.42.0.0/16` residue | shared VPC (couples the platforms) |
 | DR-015 | `account` owns GuardDuty/CloudTrail; `alerts` owns SNS/budget | Detection is no longer inherited; split by lifecycle | one stack (a trail change risks the bucket and key) |
 | DR-016 | One revision per repository per Application: the envelope ships in the chart tag | Argo refuses two revisions of one `repoURL`; a tag is also what the app's conformance render already reads | a second values repo (a second link), OCI charts (DR-011) |
@@ -952,7 +952,7 @@ Resolved 2026-11-28. OQ-5 is a standing trigger, not a question.
 | # | Question | Answer |
 |---|---|---|
 | OQ-1 | Is `foundry` public? | **public.** Chart consumed from the git tag; account IDs scrubbed; no secrets or state in the repo. |
-| OQ-2 | New AWS account, or the existing one? | **existing account**, empty of godough resources as of 2026-11-28. Foundry creates its own OIDC provider and detection; see 7.0. |
+| OQ-2 | New AWS account, or the existing one? | **existing account**, empty of the legacy resources as of 2026-11-28. Foundry creates its own OIDC provider and detection; see 7.0. |
 | OQ-3 | Zone | **`<app>.foonix.net`**, one wildcard certificate. |
 | OQ-4 | Alert destination | **SNS → email** first; Slack when there is an on-call. |
 | OQ-6 | Chart delivery if private | moot — the repo is public. OCI in ECR if that changes. |
