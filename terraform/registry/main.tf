@@ -214,9 +214,17 @@ resource "aws_iam_role" "resolve" {
 
 data "aws_iam_policy_document" "resolve" {
   statement {
-    sid       = "DescribeAppImages"
-    actions   = ["ecr:DescribeImages"]
-    resources = ["arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/${var.project}-*"]
+    sid     = "DescribeAppImages"
+    actions = ["ecr:DescribeImages"]
+
+    # The app repositories, one wildcard per app, the same shape the push role
+    # uses. NOT "${var.project}-*": that names nothing, and a role that can
+    # describe no repository fails with AccessDenied at the one moment it
+    # matters, after a deploy has been merged.
+    resources = [
+      for app in local.apps :
+      "arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/${app}-*"
+    ]
   }
 }
 
