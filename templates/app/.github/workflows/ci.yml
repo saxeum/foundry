@@ -24,21 +24,9 @@ jobs:
       - name: Generated code is current
         run: make codegen-check
 
-  conformance:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Helm
-        run: |
-          curl -fsSL https://get.helm.sh/helm-v4.0.0-linux-amd64.tar.gz -o helm.tgz
-          tar -xzf helm.tgz
-          sudo mv linux-amd64/helm /usr/local/bin/helm
-      - name: Render against the declared chart
-        run: make conformance
-
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, conformance]
+    needs: [test]
     runs-on: ubuntu-latest
     permissions:
       contents: read

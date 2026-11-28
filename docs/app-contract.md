@@ -4,9 +4,8 @@ What an application must implement to run on foundry, and what the platform
 promises in return. If the app does this and nothing else, the chart, the edge,
 the alarms and the promotion flow work.
 
-The contract is enforced by `charts/app-api`, `charts/app-web` and the
-conformance render in the app's CI. When this document and a chart disagree, the
-chart is wrong.
+The contract is enforced by `charts/app-api` and `charts/app-web`. When this
+document and a chart disagree, the chart is wrong.
 
 ## 1. Image
 
@@ -127,16 +126,19 @@ CRDs (P7); the environment values turn them on.
 - Ingress on the shared ALB, TLS, WAF in count mode, access logs.
 - External Secrets, the RDS CA, the per-app database and roles.
 - Migration hook, PDB, ServiceMonitor, PrometheusRule.
-- Deploy and promotion: dev digest auto-merged on one path, staging by human PR,
-  prod pinned in the registry.
+- Deploy and promotion: the registry in `saxeum/foundry-argo`, where a digest is
+  one line and the change is a PR.
 
 ## 11. What the app repo supplies
 
-- `deploy/api/values.yaml` + `deploy/api/values-<env>.yaml`, and the same under
-  `deploy/web/`, containing only `platform`, `image` and `app`.
 - The Dockerfile, the OpenAPI spec and the generated client, the UI.
 - Tests: unit, integration against Postgres, and e2e through the LB.
-- The conformance render in CI, against the chart version it declares.
+- An image, by digest.
+
+Nothing about deploying it. The chart tag, the digests, the environment envelope
+and the app's own values -- image repository, environment entries, the names of
+the Secrets it mounts -- live in `saxeum/foundry-argo`, and Argo reads the app
+repository for nothing.
 
 ## 12. Versioning
 

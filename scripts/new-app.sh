@@ -36,8 +36,8 @@ fi
 echo "created $dest"
 echo
 echo "next:"
-echo "  1. set image.repository in $name/deploy/api/values.yaml"
-echo "  2. create the ECR repos and push role, and run scripts/onboard-app.sh"
-echo "  3. in https://github.com/saxeum/foundry-argo: add apps/$name-dev.yaml,"
-echo "     apps/$name-staging.yaml and clusters/staging/projects/$name.yaml"
-echo "  4. cd $dest && make test && make conformance"
+echo "  1. create the ECR repos and push role, and run scripts/onboard-app.sh"
+echo "  2. in https://github.com/saxeum/foundry-argo: add apps/$name-dev.yaml,"
+echo "     apps/$name-staging.yaml, apps/values/$name-api.yaml and"
+echo "     clusters/staging/projects/$name.yaml"
+echo "  3. cd $dest && make test"

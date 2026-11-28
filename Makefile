@@ -77,10 +77,9 @@ platform-go-lint: ## Format-check and vet the foundry/go module
 platform-go-test: ## Unit tests for the foundry/go module, with the race detector
 	cd go && go test -race -short ./...
 
-template-test: ## Test the template in place: unit, generated code, chart conformance
+template-test: ## Test the template in place: unit and generated code
 	cd templates/app && go test ./...
 	cd templates/app && make codegen-check
-	cd templates/app && FOUNDRY_ROOT=$$(cd ../.. && pwd) make conformance APP=demo
 
 scripts-lint: ## Syntax-check every script
 	@for f in scripts/*.sh; do bash -n "$$f" || exit 1; done

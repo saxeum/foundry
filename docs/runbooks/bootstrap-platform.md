@@ -493,7 +493,7 @@ applied and the platform is not done.
 gh run list --repo saxeum/app1 --limit 3
 ```
 
-The last push is green, including the conformance render.
+The last push is green, and its log prints the digest to put in the registry.
 
 ---
 
