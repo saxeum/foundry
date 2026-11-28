@@ -28,6 +28,12 @@ while IFS= read -r file; do
   sed -i "s|__APP_NAME__|$name|g" "$file"
 done < <(grep -rlI '__APP_NAME__' "$dest")
 
+# The module path appears in import blocks, and gofmt sorts imports by path. The
+# placeholder sorts before "foundry" and a real name may sort after it, so the
+# template's import order is correct only for some names: without this, an app
+# called anything from g to z fails `make lint` on its first commit.
+( cd "$dest" && gofmt -l -w $(find . -name '*.go' -type f) >/dev/null )
+
 if command -v git >/dev/null; then
   (cd "$dest" && git init -q -b main && git add -A && \
     git -c user.name=foundry -c user.email=foundry@example.com commit -q -m "Initial app from the foundry template")
