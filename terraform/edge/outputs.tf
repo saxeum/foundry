@@ -23,9 +23,13 @@ output "lbc_role_arn" {
   value       = aws_iam_role.lbc.arn
 }
 
-output "app_hostname_record" {
-  description = "Where the app hostname points once alb_hostname is set."
-  value       = var.alb_hostname == "" ? "(not set yet: apply the first Ingress, then pass its hostname as alb_hostname)" : "CNAME ${var.app_hostname} -> ${var.alb_hostname} (grey)"
+output "app_hostname_records" {
+  description = "Where each app hostname points once alb_hostname is set."
+  value = var.alb_hostname == "" ? [
+    "not set yet: apply the first Ingress, then pass its hostname as alb_hostname"
+    ] : [
+    for h in var.app_hostnames : "CNAME ${h} -> ${var.alb_hostname} (grey)"
+  ]
 }
 
 output "alertmanager_role_arn" {

@@ -28,10 +28,14 @@ variable "zone" {
   default     = "foonix.net"
 }
 
-variable "app_hostname" {
-  description = "First app hostname to point at the ALB once alb_hostname is known."
-  type        = string
-  default     = "app1.foonix.net"
+variable "app_hostnames" {
+  description = "Hostnames pointed at the ALB once alb_hostname is known. Each must match the host of a registry entry whose environment enables ingress (apps/<app>-<env>.yaml in foundry-argo); this list is what makes the name resolve, and the registry is what makes the ALB answer it."
+  type        = list(string)
+
+  default = [
+    "app1.foonix.net",     # staging
+    "dev-app1.foonix.net", # dev
+  ]
 }
 
 variable "alb_hostname" {
