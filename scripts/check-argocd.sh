@@ -35,6 +35,17 @@ chart_version=$(yq -r '.chartVersion' argocd/apps/app1.yaml)
 [ -n "$chart_version" ] && [ "$chart_version" != "null" ] || fail "registry has no chartVersion"
 foundry_tag="v${chart_version}"
 
+# The envelope and the profiles live in their own repository, read at main: a
+# chart tag must mean the chart changed, so those values must not ship in a tag.
+# CONFIG_ROOT lets a caller that already has the tree skip the fetch.
+config_root="${CONFIG_ROOT:-$tmp/foundry-config-main}"
+if [ -z "${CONFIG_ROOT:-}" ]; then
+  curl -fsSL "https://github.com/saxeum/foundry-config/archive/refs/heads/main.tar.gz" -o "$tmp/config.tgz" \
+    || fail "cannot fetch foundry-config at main"
+  tar -xzf "$tmp/config.tgz" -C "$tmp" || fail "cannot unpack foundry-config"
+fi
+[ -d "$config_root" ] || fail "no configuration tree at $config_root"
+
 # Substitute the fixture parameters. The controller marshals the template and
 # templates that text, so substitution is the same render for scalar values.
 python3 - "$appset" "$rendered" "$chart_version" <<'PYEOF'
@@ -127,28 +138,31 @@ for chart in charts/app-api charts/app-web; do
     || fail "appset has no source for $chart"
 done
 
-for ref in app foundry; do
+for ref in app config; do
   yq -e ".spec.template.spec.sources[] | select(.ref == \"$ref\")" "$rendered" >/dev/null \
     || fail "appset has no $ref ref"
 done
 
-# The app ref follows the registry revision. The foundry ref carries the
-# profile and environment values and must be the same release tag as the chart
-# sources: Argo rejects one repository read at two revisions.
+# The app ref follows the registry revision. The config ref carries the profile
+# and environment values and is a different repository, read at main, so it
+# cannot collide with the chart's tag — that is what lets an envelope change be
+# a merge rather than a release.
 yq -e '.spec.template.spec.sources[] | select(.ref == "app") | .targetRevision == "main"' "$rendered" >/dev/null \
   || fail "app ref is not the registry revision"
-yq -e ".spec.template.spec.sources[] | select(.ref == \"foundry\") | .targetRevision == \"$foundry_tag\"" "$rendered" >/dev/null \
-  || fail "foundry ref is not the chart release tag"
-yq -e '.spec.template.spec.sources[] | select(.ref == "foundry") | has("path") | not' "$rendered" >/dev/null \
-  || fail "foundry ref must be a value source, not a path"
+yq -e '.spec.template.spec.sources[] | select(.ref == "config") | .targetRevision == "main"' "$rendered" >/dev/null \
+  || fail "config ref is not main"
+yq -e '.spec.template.spec.sources[] | select(.ref == "config") | has("path") | not' "$rendered" >/dev/null \
+  || fail "config ref must be a value source, not a path"
+yq -e '.spec.template.spec.sources[] | select(.ref == "config") | .repoURL == "https://github.com/saxeum/foundry-config.git"' "$rendered" >/dev/null \
+  || fail "config ref is not foundry-config"
 
 for value_file in \
   '$app/deploy/api/values.yaml' \
   '$app/deploy/api/values-dev.yaml' \
   '$app/deploy/web/values.yaml' \
   '$app/deploy/web/values-dev.yaml' \
-  '$foundry/profiles/internal/values.yaml' \
-  '$foundry/environments/dev/values.yaml'
+  '$config/profiles/internal/values.yaml' \
+  '$config/environments/dev/values.yaml'
 do
   yq -e ".spec.template.spec.sources[].helm.valueFiles[]? | select(. == \"$value_file\")" "$rendered" >/dev/null \
     || fail "appset is missing valueFile $value_file"
@@ -181,21 +195,21 @@ done
   || fail "appset has no sync wave"
 
 # Environment and profile files parse and carry the keys the chart expects.
-for file in environments/*/values.yaml profiles/*/values.yaml; do
+for file in "$config_root"/environments/*/values.yaml "$config_root"/profiles/*/values.yaml; do
   yq eval '.' "$file" >/dev/null || fail "parse $file"
 done
 
-for env in environments/*/values.yaml; do
+for env in "$config_root"/environments/*/values.yaml; do
   [ -n "$(yq -r '.environment // ""' "$env")" ] || fail "$env has no environment"
 done
 
-for profile in profiles/*/values.yaml; do
+for profile in "$config_root"/profiles/*/values.yaml; do
   [ -n "$(yq -r '.tier // ""' "$profile")" ] || fail "$profile has no tier"
 done
 
-[ "$(yq -r '.serviceMonitor.enabled' environments/staging/values.yaml)" = "true" ] \
+[ "$(yq -r '.serviceMonitor.enabled' "$config_root/environments/staging/values.yaml")" = "true" ] \
   || fail "staging does not scrape app ServiceMonitors"
-[ "$(yq -r '.prometheusRule.enabled' environments/staging/values.yaml)" = "true" ] \
+[ "$(yq -r '.prometheusRule.enabled' "$config_root/environments/staging/values.yaml")" = "true" ] \
   || fail "staging does not apply app PrometheusRules"
 
 # The real overlay: app values, then the profile, then the environment, exactly
@@ -228,8 +242,8 @@ YAML
     # test a configuration that never ships.
     helm template app1-api charts/app-api --kube-version 1.37.0 \
       -f "$tmp/api-values.yaml" \
-      -f profiles/internal/values.yaml \
-      -f "environments/$env/values.yaml" \
+      -f "$config_root/profiles/internal/values.yaml" \
+      -f "$config_root/environments/$env/values.yaml" \
       --set ingress.host=app1.foonix.net \
       --set migrations.ownerSecret.name=app1-owner \
       --set caSecret.name=foundry-rds-ca >"$tmp/api-$env.yaml" \
@@ -249,8 +263,8 @@ YAML
 
     helm template app1-web charts/app-web --kube-version 1.37.0 \
       -f "$tmp/web-values.yaml" \
-      -f profiles/internal/values.yaml \
-      -f "environments/$env/values.yaml" \
+      -f "$config_root/profiles/internal/values.yaml" \
+      -f "$config_root/environments/$env/values.yaml" \
       --set ingress.host=app1.foonix.net >"$tmp/web-$env.yaml" \
       || fail "web overlay $env does not render"
 

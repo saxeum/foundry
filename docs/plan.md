@@ -63,18 +63,23 @@ Postgres + OIDC + one region" is usable; one that says "we do anything" is not.
 ## 2. Repos and the three links
 
 ```
-        foundry (platform)                         app1 (product)
-  terraform/ · charts/ · argocd/              cmd/ · internal/ · spec/
-  environments/ · profiles/                   ui/ · migrations/
-  templates/app/ · go/                        deploy/values*.yaml
-  docs/app-contract.md                        .github/workflows/
-              │                                        │
-              │  1. chart, by tag  ◄───────────────────┤ conformance render
-              │  2. ECR repo + OIDC push role ◄────────┤ CI push
-              │  3. Argo reads app repo ───────────────►│ deploy/values*.yaml
-              ▼                                        ▼
-                     cluster: dev, staging (namespaces <app>-<env>)
+        foundry (platform)                    foundry-config          app1 (product)
+  terraform/ · charts/ · argocd/          environments/ · profiles/   cmd/ · internal/ · spec/
+  templates/app/ · go/                                               ui/ · migrations/
+  docs/app-contract.md                                               deploy/values*.yaml
+              │                                  │                   .github/workflows/
+              │  1. chart, by tag  ◄─────────────┼───────────────────┤ conformance render
+              │  2. ECR repo + OIDC push role ◄──┼───────────────────┤ CI push
+              │  3. Argo reads app repo ─────────┼──────────────────►│ deploy/values*.yaml
+              │                                  ◄── Argo reads at main
+              ▼                                  ▼                   ▼
+                            cluster: dev, staging (namespaces <app>-<env>)
 ```
+
+The envelope is a third repository and not a fourth link: it is public, so Argo
+needs no credential for it. It exists because a chart tag must mean the chart
+changed — reading the envelope from the tag made every value change a release
+(DR-016).
 
 | # | Link | Direction | Credential | If it breaks |
 |---|---|---|---|---|
@@ -165,8 +170,11 @@ image:
 
 ### 4.3 Environment values: the envelope
 
-`environments/<env>/values.yaml` is platform-owned. It sets replicas, resources,
-ingress, WAF, PDB, NetworkPolicy, alarm thresholds, log level and probes.
+`environments/<env>/values.yaml` is platform-owned and lives in
+`foundry-config`, read by the ApplicationSet at `main`. It sets replicas,
+resources, ingress, WAF, PDB, NetworkPolicy, alarm thresholds, log level and
+probes. An envelope change is a merge there: no chart tag, because a tag means
+the chart changed.
 
 `profiles/<tier>/values.yaml` overlays a tier on top. Precedence, lowest to
 highest:
@@ -241,13 +249,6 @@ foundry/
 │       ├── appset.yaml          # matrix(apps, environments); api + web sources
 │       ├── addons/monitoring.yaml
 │       └── projects/{<app>,platform}.yaml
-├── environments/
-│   ├── dev/values.yaml
-│   └── staging/values.yaml
-├── profiles/
-│   ├── poc/values.yaml
-│   ├── internal/values.yaml
-│   └── external/values.yaml
 ├── go/                          # github.com/saxeum/foundry/go
 ├── templates/app/               # the golden path
 ├── policies/                    # conftest, kubeconform, chart unit tests
@@ -922,7 +923,7 @@ can fail.
 | DR-013 | Same AWS account, now empty of godough; foundry creates its own OIDC provider, GuardDuty and CloudTrail; `manage_oidc_provider` remains for brownfield | No new account; the old controls are gone | a new account (cost, no customer), a second provider (fails) |
 | DR-014 | Foundry VPC `10.20.0.0/16`, no peering | No overlap with the `10.42.0.0/16` residue | shared VPC (couples the platforms) |
 | DR-015 | `account` owns GuardDuty/CloudTrail; `alerts` owns SNS/budget | Detection is no longer inherited; split by lifecycle | one stack (a trail change risks the bucket and key) |
-| DR-016 | One revision per repository per Application: the envelope ships in the chart tag | Argo refuses two revisions of one `repoURL`; a tag is also what the app's conformance render already reads | a second values repo (a second link), OCI charts (DR-011) |
+| DR-016 | One revision per repository per Application, so the envelope lives in its own repository and is read at `main` | Argo refuses two revisions of one `repoURL`; putting the envelope in the chart tag made every value change a chart release | OCI charts (DR-011), a values repo with a credential |
 
 ---
 

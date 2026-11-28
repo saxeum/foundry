@@ -14,17 +14,18 @@ Start here: [`docs/plan.md`](docs/plan.md).
 ## The shape
 
 ```
-foundry  (platform)          app1  (product)
-  terraform/                   cmd/ internal/ spec/ ui/
-  charts/app-api, app-web      migrations/
-  argocd/                      deploy/values*.yaml
-  environments/                .github/workflows/
-  profiles/                    Dockerfile, Makefile
-  templates/app/
-  go/            (module)
+foundry  (platform)          foundry-config        app1  (product)
+  terraform/                   environments/         cmd/ internal/ spec/ ui/
+  charts/app-api, app-web      profiles/             migrations/
+  argocd/                                            deploy/values*.yaml
+  templates/app/                                     .github/workflows/
+  go/            (module)                            Dockerfile, Makefile
 ```
 
-Two repos, three read-only links between them:
+The environment envelopes and tier profiles live in `foundry-config`, read at
+`main`. Chart code is released by tag; configuration is not, because a chart
+tag has to mean the chart changed. Two repos, three read-only links between
+them — the third repo adds no credential, because it is public:
 
 1. the chart, consumed by a version (git tag; OCI if the repo is private);
 2. an ECR repository and an OIDC push role, one per app;

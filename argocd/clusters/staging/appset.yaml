@@ -46,13 +46,13 @@ spec:
           targetRevision: '{{ .revision }}'
           ref: app
 
-        # Platform configuration: profiles and environments. Argo rejects an
-        # Application that reads one repository at two revisions, so this ref
-        # is the same release tag as the chart sources below and the envelope
-        # ships in that tag. A profile or environment change is a chart release.
-        - repoURL: https://github.com/saxeum/foundry.git
-          targetRevision: 'v{{ .chartVersion }}'
-          ref: foundry
+        # Platform configuration: profiles and environments, read at main from
+        # their own repository. A chart tag must mean the chart changed, so an
+        # envelope line is a merge here, not a release — foundry itself is read
+        # at the tag, by the two chart sources below and nowhere else.
+        - repoURL: https://github.com/saxeum/foundry-config.git
+          targetRevision: main
+          ref: config
 
         - repoURL: https://github.com/saxeum/foundry.git
           targetRevision: 'v{{ .chartVersion }}'
@@ -62,8 +62,8 @@ spec:
             valueFiles:
               - '$app/deploy/api/values.yaml'
               - '$app/deploy/api/values-{{ .env }}.yaml'
-              - '$foundry/profiles/{{ .tier }}/values.yaml'
-              - '$foundry/environments/{{ .env }}/values.yaml'
+              - '$config/profiles/{{ .tier }}/values.yaml'
+              - '$config/environments/{{ .env }}/values.yaml'
             parameters:
               - name: ingress.host
                 value: '{{ .host }}'
@@ -80,8 +80,8 @@ spec:
             valueFiles:
               - '$app/deploy/web/values.yaml'
               - '$app/deploy/web/values-{{ .env }}.yaml'
-              - '$foundry/profiles/{{ .tier }}/values.yaml'
-              - '$foundry/environments/{{ .env }}/values.yaml'
+              - '$config/profiles/{{ .tier }}/values.yaml'
+              - '$config/environments/{{ .env }}/values.yaml'
             parameters:
               - name: ingress.host
                 value: '{{ .host }}'
@@ -109,6 +109,9 @@ spec:
   # removing one element, so an API-only app restates the three sources it keeps.
   # check-argocd compares them with the template's first three, so they cannot
   # drift. A web app keeps all four and gets an empty patch.
+  #
+  # The configuration source is the same in both, at main: it is a different
+  # repository from foundry, so it does not collide with the chart tag.
   templatePatch: |
     {{- if not .web }}
     spec:
@@ -116,9 +119,9 @@ spec:
         - repoURL: '{{ .repo }}'
           targetRevision: '{{ .revision }}'
           ref: app
-        - repoURL: https://github.com/saxeum/foundry.git
-          targetRevision: 'v{{ .chartVersion }}'
-          ref: foundry
+        - repoURL: https://github.com/saxeum/foundry-config.git
+          targetRevision: main
+          ref: config
         - repoURL: https://github.com/saxeum/foundry.git
           targetRevision: 'v{{ .chartVersion }}'
           path: charts/app-api
@@ -127,8 +130,8 @@ spec:
             valueFiles:
               - '$app/deploy/api/values.yaml'
               - '$app/deploy/api/values-{{ .env }}.yaml'
-              - '$foundry/profiles/{{ .tier }}/values.yaml'
-              - '$foundry/environments/{{ .env }}/values.yaml'
+              - '$config/profiles/{{ .tier }}/values.yaml'
+              - '$config/environments/{{ .env }}/values.yaml'
             parameters:
               - name: ingress.host
                 value: '{{ .host }}'
