@@ -14,9 +14,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # The chart is a release; the environment and profile values ship in the same
-# tag, because Argo reads one repository at one revision and that is what this
-# render has to reproduce. Rendering the envelope from main would pass here and
-# fail in the cluster.
+# tag. The environment and profile values are not in that tag: they live in
+# foundry-argo, read by Argo at main, so this render reads them there.
 #
 # In an app's CI that release is the tag it pins. Inside the platform repo the
 # next tag does not exist yet, so the platform passes its checkout instead.
@@ -29,12 +28,23 @@ else
 fi
 [ -d "$chart_root" ] || { echo "no foundry tree at $chart_root"; exit 1; }
 
+# Same reasoning, and the same escape hatch: a caller that already has the tree
+# does not need to fetch it.
+if [ -n "${FOUNDRY_CONFIG_ROOT:-}" ]; then
+  config_root=$FOUNDRY_CONFIG_ROOT
+else
+  curl -fsSL "https://github.com/saxeum/foundry-argo/archive/refs/heads/main.tar.gz" -o "$tmp/config.tgz"
+  tar -xzf "$tmp/config.tgz" -C "$tmp"
+  config_root="$tmp/foundry-argo-main"
+fi
+[ -d "$config_root" ] || { echo "no definitions tree at $config_root"; exit 1; }
+
 args=(
   --kube-version 1.37.0
   -f deploy/api/values.yaml
   -f deploy/api/values-dev.yaml
-  -f "$chart_root/profiles/internal/values.yaml"
-  -f "$chart_root/environments/dev/values.yaml"
+  -f "$config_root/profiles/internal/values.yaml"
+  -f "$config_root/environments/dev/values.yaml"
   --set app.name="${app}"
   --set image.repository="example.com/${app}-api"
   --set migrations.ownerSecret.name="${app}-owner"

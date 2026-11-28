@@ -19,7 +19,7 @@ ENV ?= staging
 # TF_VAR_* and CLOUDFLARE_API_TOKEN visible to Terraform.
 LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a
 
-.PHONY: help fmt fmt-check validate init plan apply charts-lint charts-test check-argocd release platform-go-lint platform-go-test template-test scripts-lint new-app onboard-app rds-tunnel eks-tunnel eks-kubeconfig
+.PHONY: help fmt fmt-check validate init plan apply charts-lint charts-test release platform-go-lint platform-go-test template-test scripts-lint new-app onboard-app rds-tunnel eks-tunnel eks-kubeconfig
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_.-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -58,8 +58,6 @@ charts-lint: ## Lint every chart with the contract values
 charts-test: ## Render every chart and assert the contract
 	./scripts/chart-test.sh
 
-check-argocd: ## Validate the registry, AppProjects and ApplicationSet
-	./scripts/check-argocd.sh
 
 # The tag is load-bearing. Every app Application reads the charts, the profiles
 # and the environments at one revision, so a profile or environment change is a

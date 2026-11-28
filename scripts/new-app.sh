@@ -38,5 +38,6 @@ echo
 echo "next:"
 echo "  1. set image.repository in $name/deploy/api/values.yaml"
 echo "  2. create the ECR repos and push role, and run scripts/onboard-app.sh"
-echo "  3. add argocd/apps/$name.yaml and argocd/clusters/staging/projects/$name.yaml"
+echo "  3. in https://github.com/saxeum/foundry-argo: add apps/$name-dev.yaml,"
+echo "     apps/$name-staging.yaml and clusters/staging/projects/$name.yaml"
 echo "  4. cd $dest && make test && make conformance"

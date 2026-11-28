@@ -55,5 +55,6 @@ been applied once.
 
 ## Not here
 
-No application code, charts, Argo tree or environment values. Those are
-`charts/`, `argocd/`, `environments/`.
+No application code, charts or Argo tree. Those are `charts/` here, and
+`apps/`, `clusters/`, `environments/` and `profiles/` in
+[`saxeum/foundry-argo`](https://github.com/saxeum/foundry-argo).

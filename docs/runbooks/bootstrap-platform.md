@@ -405,7 +405,7 @@ Later P1 targets wrap the two commands as `make eks-tunnel` and
 ## 14. Seed Argo and create the ALB
 
 ```
-kubectl apply -f argocd/root --kubeconfig ~/.kube/foundry
+kubectl apply -f root/application.yaml --kubeconfig ~/.kube/foundry   # from foundry-argo
 ```
 
 ```
@@ -453,8 +453,8 @@ make onboard-app APP=app1 ENV=staging
    Repeat with `ENV=dev`. This creates the `app1` database and
    `app1_owner`/`app1_app` roles, and the `<app>-api`, `<app>-owner` and
    `foundry-rds-ca` Secrets in the app namespace.
-4. Add `argocd/apps/app1.yaml` and
-   `argocd/clusters/staging/projects/app1.yaml`; merge.
+4. In `foundry-argo`: add `apps/app1-dev.yaml`, `apps/app1-staging.yaml` (with
+   the image digests) and `clusters/staging/projects/app1.yaml`; merge.
 5. Push the first image. The dev digest PR opens; it auto-merges on the one path.
 6. Open the staging promotion PR; a human merges it.
 

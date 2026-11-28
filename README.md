@@ -14,14 +14,11 @@ Start here: [`docs/plan.md`](docs/plan.md).
 ## The shape
 
 ```
-foundry  (platform)          app1  (product)
-  terraform/                   cmd/ internal/ spec/ ui/
-  charts/app-api, app-web      migrations/
-  argocd/                      deploy/values*.yaml
-  environments/                .github/workflows/
-  profiles/                    Dockerfile, Makefile
-  templates/app/
-  go/            (module)
+foundry  (platform)        foundry-argo  (definitions)   app1  (product)
+  terraform/                 apps/<app>-<env>.yaml         cmd/ internal/ spec/ ui/
+  charts/app-api, app-web    clusters/staging/             migrations/
+  templates/app/             environments/ · profiles/     deploy/values*.yaml
+  go/            (module)     root/                         .github/workflows/
 ```
 
 Two repos, three read-only links between them:
