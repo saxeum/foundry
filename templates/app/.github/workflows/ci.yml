@@ -31,8 +31,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
@@ -49,34 +47,10 @@ jobs:
           docker push "$image"
           digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$image" | cut -d@ -f2)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-
-  dev-digest:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Open the dev digest PR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DIGEST: ${{ needs.publish.outputs.digest }}
-        run: |
-          branch="dev-digest-${GITHUB_SHA::12}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          sed -i "s|^  digest: .*|  digest: $DIGEST|" deploy/api/values-dev.yaml
-          if git diff --quiet; then
-            echo "dev digest is already current"
-            exit 0
-          fi
-          git commit -am "dev: __APP_NAME__-api $DIGEST"
-          git push origin "$branch"
-          if [ -z "$(gh pr list --head "$branch" --json number --jq '.[0].number')" ]; then
-            gh pr create --head "$branch" --base main \
-              --title "dev: __APP_NAME__-api $DIGEST" \
-              --body "Built from $GITHUB_SHA. This PR touches only deploy/api/values-dev.yaml."
-          fi
+          {
+            echo "__APP_NAME__-api@$digest"
+            echo
+            echo "To deploy it, change this line in foundry-argo:"
+            echo
+            echo "  apps/<app>-<env>.yaml:  image.api: $digest"
+          } >> "$GITHUB_STEP_SUMMARY"
