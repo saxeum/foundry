@@ -1,8 +1,11 @@
 # Runbook — take the whole platform down
 
 **Use when** foundry is being retired, or torn down to be rebuilt from scratch.
-**Time** one to two hours, most of it waiting on RDS snapshots, EKS deletion and
-S3 bucket emptying.
+**Time** one to two hours, most of it waiting on EKS node-group deletion, RDS
+deletion and S3 bucket emptying.
+**Status** followed end to end once, on 2026-11-28, which is where the sections
+marked "in practice" come from. Four steps were added after that run because
+nothing else in the document predicted them.
 **Authority** the destroys are the human's. An agent may prepare this, plan it
 and report what it would delete; it does not run a destroy on this platform.
 **Reversible?** No. Snapshots and KMS keys are the only things that survive, and
@@ -79,9 +82,40 @@ aws elbv2 describe-target-groups --region ap-southeast-2 \
   --query 'TargetGroups[].TargetGroupName'        # expect []
 ```
 
-If one is left behind, it is because the controller is already gone; delete the
-ALB and its target groups in the console or with `aws elbv2 delete-…`, then
-re-check the security groups it made (`k8s-foundry-*` in `network`'s SG list).
+**If one is left behind, this is why.** The chart sets
+`deletion_protection.enabled=true` on the ALB, so the controller's delete call is
+rejected on every retry and the Ingress finalizers never clear — the Ingresses
+sit in `Terminating` with `group.ingress.k8s.aws/...` and nothing tells you the
+ALB is the reason. Turn the protection off first:
+
+```bash
+ARN=$(aws elbv2 describe-load-balancers --region ap-southeast-2 \
+  --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+aws elbv2 modify-load-balancer-attributes --region ap-southeast-2 \
+  --load-balancer-arn "$ARN" \
+  --attributes Key=deletion_protection.enabled,Value=false
+aws elbv2 delete-load-balancer --region ap-southeast-2 --load-balancer-arn "$ARN"
+```
+
+Then delete the target groups that were attached to its listeners — they refuse
+while the load balancer is still being removed, so retry after a minute:
+
+```bash
+for arn in $(aws elbv2 describe-target-groups --region ap-southeast-2 \
+  --query 'TargetGroups[].TargetGroupArn' --output text); do
+  aws elbv2 delete-target-group --region ap-southeast-2 --target-group-arn "$arn"
+done
+```
+
+Finally strip the controller's finalizer so the Ingress objects go:
+
+```bash
+for ns in app1-dev app1-staging; do
+  for ing in app1-api app1-web; do
+    kubectl -n $ns patch ingress $ing --type=merge -p '{"metadata":{"finalizers":null}}'
+  done
+done
+```
 
 ## 3. Destroy the stacks, leaf to root
 
@@ -160,14 +194,30 @@ ones after 7 days, which is plenty to block you.
 terraform -chdir=network destroy
 ```
 
-Refuses while any ENI still exists in a subnet — nearly always the VPC CNI's
-leftover `aws-K8S-i-…` interfaces after a stuck EKS deletion, or the RDS ENI if
-3.4 did not finish. Find them:
+Two things block this, and the second one is invisible to Terraform.
+
+**Security groups the LB controller created are not in Terraform's state.** They
+are named `k8s-foundry-*` and `k8s-traffic-foundrystaging-*`, they outlive the
+ALB, and a VPC delete fails with `DependencyViolation` because of them while the
+plan shows nothing left to destroy. Delete them:
+
+```bash
+aws ec2 describe-security-groups --region ap-southeast-2 \
+  --filters Name=vpc-id,Values=<vpc> \
+  --query 'SecurityGroups[?GroupName!=`default`].[GroupId,GroupName]' --output table
+aws ec2 delete-security-group --region ap-southeast-2 --group-id <sg>
+```
+
+**Leftover ENIs**, nearly always the VPC CNI's `aws-K8S-i-…` interfaces after a
+stuck EKS deletion, or the RDS ENI if 3.4 did not finish:
 
 ```bash
 aws ec2 describe-network-interfaces --region ap-southeast-2 \
   --query 'NetworkInterfaces[].[NetworkInterfaceId,Description,Status]' --output table
 ```
+
+The default VPC (`172.31.0.0/16`, `IsDefault: true`) is not foundry's and is the
+one VPC that legitimately survives this step.
 
 The NAT gateway and its EIP must be gone before the VPC: an EIP still attached
 keeps billing monthly.
@@ -204,10 +254,34 @@ terraform -chdir=bootstrap destroy
 ```
 
 This deletes the S3 state bucket every other stack wrote to, and the **GitHub
-OIDC provider**, which is account-wide: every other repository in this account
-that assumes a role via GitHub Actions trusts that provider. Deleting it breaks
-them. If foundry is not the only thing here, keep the provider
-(`-target` is fine for this single resource) and delete only the bucket.
+OIDC provider**, which is account-wide. On this account, at the time of the
+teardown, six roles outside foundry trusted it:
+
+```
+app1-github-push, bauth-ci-ecr-push, foundry-argo-resolve,
+ghetto-kube-apply-dev, ghetto-kube-apply-prod, ghetto-kube-plan, ghetto-kube-smoke-ci
+```
+
+So find out before you type it:
+
+```bash
+aws iam list-roles --query 'Roles[].RoleName' --output text | tr '\t' '\n' | while read -r r; do
+  aws iam get-role --role-name "$r" --query 'Role.AssumeRolePolicyDocument' --output json 2>/dev/null \
+    | grep -q token.actions.githubusercontent.com && echo "$r"
+done
+```
+
+If anything outside foundry is in that list, take the provider out of state and
+destroy the rest — this is what was actually done, and it leaves foundry gone
+with the other projects still able to assume their roles:
+
+```bash
+terraform -chdir=bootstrap state rm aws_iam_openid_connect_provider.github
+terraform -chdir=bootstrap destroy
+```
+
+Only the state bucket and its KMS key are destroyed then; the provider stays,
+unmanaged, and belongs to whoever still trusts it.
 
 Deleting a versioned bucket needs its versions removed first; `force_destroy`
 is false there too.
@@ -225,6 +299,57 @@ is false there too.
 | KMS keys | `bootstrap`, `account`, `cluster` | destroyed with their stacks, then sit in `PendingDeletion` for 7–30 days (free) |
 | Cloudflare zone and other projects' records | not this platform's | leave alone |
 | local files | `terraform/bootstrap/terraform.tfstate`, `.env`, `.kubeconfig-*` | delete after § 3.9 succeeds |
+
+## 4a. What survived a clean destroy, in practice
+
+From an actual teardown of this platform: every stack reached `0 resources` and
+the cluster and databases were gone, and these were still billing or still in
+AWS.
+
+**Versioned buckets keep refilling.** `foundry-cloudtrail-…` held 1,439 object
+versions, and new ones arrived *during* the pass, so a single `aws s3 rm
+--recursive` followed by `destroy` fails with `BucketNotEmpty` while
+`list-objects` insists the bucket is empty. Empty in a loop until a pass deletes
+nothing:
+
+```bash
+python3 - <<'EOF'
+import boto3
+s3 = boto3.client("s3", region_name="ap-southeast-2")
+b = "<bucket>"
+for attempt in range(6):
+    batch = []
+    for page in s3.get_paginator("list_object_versions").paginate(Bucket=b):
+        batch += [{"Key": v["Key"], "VersionId": v["VersionId"]} for v in page.get("Versions", [])]
+        batch += [{"Key": m["Key"], "VersionId": m["VersionId"]} for m in page.get("DeleteMarkers", [])]
+        while len(batch) >= 900:
+            s3.delete_objects(Bucket=b, Delete={"Objects": batch[:900], "Quiet": True}); batch = batch[900:]
+    if batch:
+        s3.delete_objects(Bucket=b, Delete={"Objects": batch, "Quiet": True})
+    if not any(p.get("Versions") or p.get("DeleteMarkers") for p in s3.get_paginator("list_object_versions").paginate(Bucket=b)):
+        break
+EOF
+```
+
+**ECR needs `--force`, not a batch delete.** `batch-delete-image` removes the
+listed manifests and leaves the image indexes behind: 75 images became 50 ids and
+the repository delete still said `RepositoryNotEmptyException`. Two repositories
+and 108 image ids went away with `--force` in one call each.
+
+**Two EBS volumes and three log groups outlive everything else.** The
+Prometheus/Alertmanager PVCs are 5 Gi and 20 Gi and are not deleted by removing
+the Application, so the volumes must go by hand. And RDS **recreates** its
+`/aws/rds/instance/…/postgresql` log groups while it is being deleted — delete
+log groups *after* the data stack finishes, not before, or you do it twice.
+
+**Automated RDS snapshots cannot be deleted directly.** The four that existed at
+teardown were system-managed (`delete-db-snapshot` is refused); they disappear
+with the instance's own cleanup, and `describe-db-snapshots` is the check that
+they did.
+
+**EKS creates its own KMS key** for secrets encryption that is not in the cluster
+stack's state; it appears in `list-keys` as `dev cluster encryption key` and sits
+in `PendingDeletion` like the Terraform-owned ones.
 
 ## 5. Verify it is actually gone
 
@@ -263,10 +388,45 @@ likely to keep a small monthly charge alive.
 |---|---|---|
 | `DependencyViolation` on a subnet or VPC | an ENI survives — CNI, RDS, or the ALB | list ENIs (§ 3.6), delete the owner first |
 | EKS node group delete hangs | `DeletionProtection` or a scaling activity | wait; it retries. Do not delete the ASG by hand while the node group exists |
-| `BucketNotEmpty` | versions, not objects | `aws s3api delete-objects` over `list-object-versions`, or flip `force_destroy` in a branch |
+| `BucketNotEmpty` with **zero objects listed** | versions, or objects still arriving | see below — `list-objects` shows nothing while `list-object-versions` shows thousands |
 | `DBInstance … deletion protection` | § 3.4's first apply never landed | apply the branch, then destroy |
 | Cloudflare provider `403` | no token in the environment | export `CLOUDFLARE_API_TOKEN`; `plan` needs it too |
 | Argo recreates a namespace after you delete it | Applications were deleted but their ApplicationSet was not | § 2, in that order |
+
+## 6a. What it costs, per the teardown that produced this document
+
+Cost Explorer, month to date at the time of the teardown: **$76.25**, against a
+pre-platform baseline of about $3.04/day on the same account. The two days of
+build-out were $6.85 and $4.51.
+
+```
+Amazon Elastic Compute Cloud - Compute   $16.29
+Amazon Elastic Container Service          $13.06
+Amazon Virtual Private Cloud               $9.04
+Amazon Elastic Load Balancing              $8.45
+AWS WAF                                    $6.98
+Tax                                        $6.93
+EC2 - Other                                $4.77
+Amazon EKS                                 $3.42
+AWS Secrets Manager                        $2.30
+AmazonCloudWatch                           $2.08
+Amazon Relational Database Service         $1.52
+AWS Key Management Service                 $0.99
+```
+
+Two things worth knowing before reading a bill after a teardown:
+
+- **Cost Explorer lags about a day.** The day of the teardown still shows the
+  platform's spend; the drop is visible the day after.
+- **Tags did not help attribute it.** The stacks set `Project = foundry` via
+  `default_tags`, but the cost allocation tag was never activated, so
+  `group-by Type=TAG,Key=Project` returned one untagged bucket. Activate the tag
+  in Billing before the next teardown if you want per-project numbers rather than
+  a subtraction.
+
+What remains billable afterwards, on this account: four foundry KMS keys in
+`PendingDeletion` (the deletion window runs to 2026-12-29), the account's default
+VPC (free), and Cost Explorer itself. Everything else measured zero.
 
 ## 7. Do not delete
 
