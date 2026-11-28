@@ -69,8 +69,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 // older runner gains the column on its next run instead of needing a hand-ALTER.
 const addChecksum = `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text`
 
-// lockKey is arbitrary but fixed. It is "godough" in hex, so it is unlikely to
-// collide with another application on the same database by accident.
+// lockKey is arbitrary but fixed: an unlikely-to-collide constant chosen once,
+// so do not change it. An old and a new migrator would take different locks and
+// both would run at the same time.
 const lockKey = int64(0x676f646f756768)
 
 // lockTimeout bounds a migration that is waiting behind another session's lock.

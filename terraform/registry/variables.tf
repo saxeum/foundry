@@ -17,7 +17,7 @@ variable "github_owner" {
 }
 
 variable "github_owner_id" {
-  description = "Immutable GitHub org id used in the subject. GitHub presents repo:owner@id/repo@id:ref:..., and zuchat/godough already trust that form."
+  description = "Immutable GitHub org id used in the subject. GitHub presents repo:owner@id/repo@id:ref:..., and other repositories in this organisation already trust that form."
   type        = string
   default     = "343752441"
 }
