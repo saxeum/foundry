@@ -499,6 +499,10 @@ The last push is green, and its log prints the digest to put in the registry.
 
 ## 17. Teardown
 
+The full procedure, with the commands, the resources Terraform does not own and
+the verification queries, is in [`teardown-aws.md`](teardown-aws.md). The summary
+below is the shape of it.
+
 Reverse order, and never in one `terraform destroy -target`. Deletion protection
 is on by design; turn it off deliberately.
 
