@@ -12,7 +12,7 @@ resource "helm_release" "argocd" {
   namespace        = var.namespace
   create_namespace = true
 
-  values = [file("${path.module}/../../argocd/install/values.yaml")]
+  values = [file("${path.module}/values.yaml")]
 
   # Applied means running: its CRDs and controller have to be ready before
   # anything is pointed at them.

@@ -64,8 +64,8 @@ Postgres + OIDC + one region" is usable; one that says "we do anything" is not.
 
 ```
         foundry (platform)                         app1 (product)
-  terraform/ · charts/ · argocd/              cmd/ · internal/ · spec/
-  environments/ · profiles/                   ui/ · migrations/
+  terraform/ · charts/                       cmd/ · internal/ · spec/
+  (definitions in foundry-argo)               ui/ · migrations/
   templates/app/ · go/                        deploy/values*.yaml
   docs/app-contract.md                        .github/workflows/
               │                                        │
@@ -114,25 +114,34 @@ after a person. No `latest` tag anywhere a digest can be pinned.
 
 ## 4. The contract
 
-### 4.1 Registry: one file per app
+### 4.1 Registry: one file per app and environment
 
-`argocd/apps/<app>.yaml`. One file per app, not a list, because Argo's git file
-generator yields one parameter map per file. Adding an app is one new file and a
-platform PR.
+`apps/<app>-<env>.yaml` in
+[`saxeum/foundry-argo`](https://github.com/saxeum/foundry-argo). One file per app
+*and environment*, because the digest is a deploy decision and it differs per
+environment. Argo's git file generator yields one parameter map per file, and a
+file per environment means the matrix generator is not needed.
 
 ```yaml
-# argocd/apps/app1.yaml
+# apps/app1-staging.yaml
 name: app1
+env: staging
 repo: https://github.com/saxeum/app1.git
 revision: main
 namespace: app1
 tier: internal                 # poc | internal | external
-chartVersion: "0.4.0"          # platform release tag; the upgrade pin
+chartVersion: "0.4.1"          # chart release tag; the upgrade pin
 host: app1.foonix.net
 web: true                      # false omits the SPA source
 database: app1
 owners: [saxeum]
+image:
+  api: sha256:48dc4860202a...  # the deploy: bump this line and merge
+  web: sha256:bc670d347161...
 ```
+
+The digest lives here and nowhere else. It reaches the chart as a parameter,
+which beats a valueFile, so an app's `deploy/` cannot disagree with it.
 
 ### 4.2 App values: three keys only
 
@@ -145,7 +154,7 @@ checks the key set. The repository and digest are per component.
 ```yaml
 # deploy/api/values.yaml
 platform:
-  chartVersion: "0.4.0"        # must equal argocd/apps/app1.yaml
+  chartVersion: "0.4.1"        # must equal apps/app1-<env>.yaml
 image:
   repository: 000000000000.dkr.ecr.ap-southeast-2.amazonaws.com/app1-api
 app:
@@ -233,21 +242,9 @@ foundry/
 ├── charts/
 │   ├── app-api/
 │   └── app-web/
-├── argocd/
-│   ├── root/application.yaml
-│   ├── apps/<app>.yaml          # registry, read by the git generator
-│   ├── addons/monitoring/values-staging.yaml
-│   └── clusters/staging/
-│       ├── appset.yaml          # matrix(apps, environments); api + web sources
-│       ├── addons/monitoring.yaml
-│       └── projects/{<app>,platform}.yaml
-├── environments/
+├── environments/                # in foundry-argo
 │   ├── dev/values.yaml
 │   └── staging/values.yaml
-├── profiles/
-│   ├── poc/values.yaml
-│   ├── internal/values.yaml
-│   └── external/values.yaml
 ├── go/                          # github.com/saxeum/foundry/go
 ├── templates/app/               # the golden path
 ├── policies/                    # conftest, kubeconform, chart unit tests
@@ -389,7 +386,7 @@ after the logs have been read.
 ### 7.6 Argo CD
 
 Installed by Terraform once, then left alone. Pinned chart, values in
-`deploy/argocd/install`. The root Application is applied once by a human; the
+`terraform/argocd/values.yaml`. The root Application is applied once by a human; the
 app-of-apps handles the rest.
 
 ### 7.7 Detection, alerts and the budget
@@ -407,9 +404,9 @@ stay deferred until there is a compliance requirement.
 
 Documented in `docs/onboarding.md`, ten steps: create the repo from the template;
 set `AWS_PUSH_ROLE_ARN` and `ECR_REGISTRY`; run `scripts/onboard-app.sh`; add
-`argocd/apps/<app>.yaml` and `argocd/projects/<app>.yaml`; add the Argo repo
-credential; merge; push the first image; open the dev digest PR; verify the
-smoke; open the staging promotion PR.
+`apps/<app>-<env>.yaml` and `clusters/staging/projects/<app>.yaml` in
+`foundry-argo`; merge; push the first image; bump the digest in
+`apps/<app>-dev.yaml`; verify the smoke; then bump `apps/<app>-staging.yaml`.
 
 ---
 
@@ -475,23 +472,26 @@ The image is identical in all three. That is the test.
 ### 9.1 Tree
 
 ```
-root Application (argocd/root)
-  └── ApplicationSet + AppProjects (argocd/clusters/staging)
+root Application (foundry-argo: root/application.yaml)
+  └── ApplicationSet + AppProjects (foundry-argo: clusters/staging)
         └── <app>-<env> Application (multi-source)
               ├── app ref: app repo @ revision
-              ├── foundry ref: foundry @ v<chartVersion> — profiles + environments
-              ├── api: charts/app-api @ v<chartVersion>, deploy/api/values*.yaml
-              ├── web: charts/app-web @ v<chartVersion>, deploy/web/values*.yaml
+              ├── argo ref: foundry-argo @ main — profiles + environments
+              ├── api: charts/app-api @ v<chartVersion>, digest from the registry
+              ├── web: charts/app-web @ v<chartVersion>, digest from the registry
               └── destination: namespace <app>-<env>
 ```
 
 One Application reads one repository at one revision: Argo CD refuses a
-revision other than the one it already resolved for a `repoURL`. So the chart,
-the profiles and the environments are all read at the release tag, and an app
-Application never mentions `main`. A profile or environment change is therefore
-a chart release — `make release` — which is the same version bump an app already
-takes to get a chart fix (DR-002), and the app's conformance render reads that
-same tag, so CI and the cluster render the same files.
+revision other than the one it already resolved for a `repoURL`. The charts are
+read at the release tag in `foundry`; the profiles, the environments and the
+registry are read at `main` in `foundry-argo`. Each repository still appears
+once, so the constraint holds — and because the mutable half is a separate
+repository, a profile or environment change is a merge, not a release.
+
+The image digest is the third thing in the registry: `apps/<app>-<env>.yaml`
+carries it, and the ApplicationSet passes it as a chart parameter, so a deploy
+is one line in one file.
 
 ### 9.2 AppProject per app
 
@@ -569,7 +569,7 @@ manual promote workflow
   → Argo syncs app1-staging
 
 prod (later)
-  → digest pinned in argocd/apps/<app>.yaml
+  → digest pinned in apps/<app>-<env>.yaml (foundry-argo)
   → platform PR, human merge
 ```
 
@@ -859,8 +859,8 @@ benchmark.
 
 ### P7a — monitoring is an Argo Application
 
-`argocd/clusters/staging/projects/platform.yaml` and
-`argocd/clusters/staging/addons/monitoring.yaml`: kube-prometheus-stack 94.2.0,
+`clusters/staging/projects/platform.yaml` and
+`clusters/staging/addons/monitoring.yaml` (in foundry-argo): kube-prometheus-stack 94.2.0,
 values from `main`, wave `-2`, Grafana off. Alertmanager has no receiver yet.
 
 ```
