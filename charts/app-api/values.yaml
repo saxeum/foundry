@@ -24,8 +24,9 @@ image:
   pullPolicy: IfNotPresent
 
 platform:
-  # The chart release the app was rendered against. The conformance check
-  # compares it with the registry pin.
+  # Unused since the chart pin moved into the registry
+  # (foundry-argo apps/<app>-<env>.yaml). Nothing sets it; it goes in the next
+  # chart release.
   chartVersion: "0.4.0"
 
 # dev | staging | prod. Injected as APP_ENV.

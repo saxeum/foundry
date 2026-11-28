@@ -1,9 +1,8 @@
 APP := __APP_NAME__
-CHART_VERSION ?= 0.4.0
 GO ?= go
 OAPI := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
-.PHONY: test lint build codegen codegen-check conformance image
+.PHONY: test lint build codegen codegen-check image
 
 test: ## Unit tests; no database needed
 	$(GO) test ./...
@@ -25,9 +24,6 @@ codegen-check: ## Fail if the committed generated code is stale
 	 if ! diff -q $$tmp internal/api/openapi.gen.go >/dev/null; then \
 	   echo "generated code is stale:"; diff -u $$tmp internal/api/openapi.gen.go | head -40; rm -f $$tmp; exit 1; \
 	 fi; rm -f $$tmp
-
-conformance: ## Render against the pinned foundry chart
-	CHART_VERSION=$(CHART_VERSION) APP=$(APP) ./scripts/conformance.sh
 
 image: ## Build the app image
 	docker build -t $(APP)-api .
