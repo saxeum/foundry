@@ -45,8 +45,12 @@ Every command below runs from the repo root with credentials for account
 
 ```bash
 export AWS_PROFILE=…   # or however you are authenticated
-cd terraform
 ```
+
+The destroys in § 3 go through `make destroy`, which refuses without a terminal
+and wants the stack name — or, for the whole run, `destroy foundry` — typed
+back. Commands that are not destroys still say `terraform -chdir=…`, and they
+run from the repo root too.
 
 ## 2. Freeze the things that would fight you
 
@@ -126,21 +130,27 @@ done
 Never one `terraform destroy -target`. Each stack reads remote state from those
 below it, and a targeted destroy leaves the readers pointing at nothing.
 
+`make destroy` with no `STACK` runs § 3.1–3.9 in exactly this order, in one go.
+It stops before destroying anything if a step below is still outstanding — § 2's
+Argo Applications and ALB, § 4's bound PVCs, § 3.4's deletion protection, § 3.5's
+images, § 3.6's leftover security groups, § 3.9's shared OIDC provider — and
+prints all of them at once with the section that clears each. The per-stack
+commands below are the same sequence taken one at a time.
+
 ### 3.1 `argocd`
 
 ```bash
-terraform -chdir=argocd destroy
+make destroy STACK=argocd
 ```
 
 ### 3.2 `edge`
 
 ```bash
-terraform -chdir=edge destroy -var zone=foonix.net \
-  -var alb_hostname=<the ALB hostname you applied with>
+make destroy STACK=edge TF_ARGS="-var zone=foonix.net -var alb_hostname=<the ALB hostname you applied with>"
 ```
 
-If the ALB is already gone, pass nothing for `alb_hostname`: the two app records
-are destroyed either way, which is what a teardown wants.
+If the ALB is already gone, leave `alb_hostname` out of `TF_ARGS`: the two app
+records are destroyed either way, which is what a teardown wants.
 
 This removes the ACM certificate, the WAF ACL and its log group, the ALB log
 bucket (lifecycle-expired objects may need emptying), the LBC Helm release, the
@@ -154,7 +164,7 @@ anything.
 ### 3.3 `cluster`
 
 ```bash
-terraform -chdir=cluster destroy
+make destroy STACK=cluster
 ```
 
 Order inside the stack is node group → addons → control plane → launch template
@@ -172,8 +182,8 @@ to be reviewed by and would silently leave the next rebuild unprotected.
 # throwaway branch, not merged:
 #   deletion_protection = false
 #   skip_final_snapshot = false     (it is already false for staging, true for dev)
-terraform -chdir=data apply
-terraform -chdir=data destroy
+make apply STACK=data
+make destroy STACK=data
 git checkout main -- terraform/data/main.tf
 ```
 
@@ -185,6 +195,13 @@ no final snapshot.
 `dev` is destroyed with `skip_final_snapshot = true` on purpose; if you want a
 copy, change it in the same branch before the destroy.
 
+The snapshot staging leaves behind does not survive the teardown: once this stack
+has gone, `make destroy` deletes every manual snapshot tagged `Project=foundry`,
+which is also how it verifies the snapshot was taken at all. A database is the one
+thing here this repository cannot rebuild, so if you want to keep one, copy it and
+strip that tag before the destroy — the sweep skips anything not tagged foundry,
+and it never touches automated snapshots, which AWS refuses to delete directly.
+
 ### 3.5 `registry`
 
 ```bash
@@ -193,7 +210,7 @@ for r in app1-api app1-web; do
     --image-ids "$(aws ecr list-images --region ap-southeast-2 \
       --repository-name "$r" --query 'imageIds' --output json)"
 done
-terraform -chdir=registry destroy
+make destroy STACK=registry
 ```
 
 An ECR repository with images in it refuses to delete. Empty it first; the
@@ -203,7 +220,7 @@ ones after 7 days, which is plenty to block you.
 ### 3.6 `network`
 
 ```bash
-terraform -chdir=network destroy
+make destroy STACK=network
 ```
 
 Two things block this, and the second one is invisible to Terraform.
@@ -237,7 +254,7 @@ keeps billing monthly.
 ### 3.7 `account`
 
 ```bash
-terraform -chdir=account destroy
+make destroy STACK=account
 ```
 
 Two decisions here, both about retention rather than money:
@@ -253,7 +270,7 @@ If audit retention is a requirement, skip this step and record why.
 ### 3.8 `alerts`
 
 ```bash
-terraform -chdir=alerts destroy
+make destroy STACK=alerts
 ```
 
 Removes the SNS topic, its subscription and the monthly budget. Do this after
@@ -262,7 +279,7 @@ Removes the SNS topic, its subscription and the monthly budget. Do this after
 ### 3.9 `bootstrap`, last
 
 ```bash
-terraform -chdir=bootstrap destroy
+make destroy STACK=bootstrap
 ```
 
 This deletes the S3 state bucket every other stack wrote to, and the **GitHub
@@ -289,14 +306,37 @@ with the other projects still able to assume their roles:
 
 ```bash
 terraform -chdir=bootstrap state rm aws_iam_openid_connect_provider.github
-terraform -chdir=bootstrap destroy
+make destroy STACK=bootstrap
 ```
 
 Only the state bucket and its KMS key are destroyed then; the provider stays,
 unmanaged, and belongs to whoever still trusts it.
 
+After a rebuild the provider may already be unmanaged, adopted by the bootstrap
+stack as `data.aws_iam_openid_connect_provider.github` rather than as a managed
+resource. Then `state rm` fails with “No matching objects found” and there is
+nothing to remove — `terraform -chdir=bootstrap state list | grep
+aws_iam_openid_connect_provider` shows which you have, and a `data.` prefix means
+the destroy cannot delete the provider at all.
+
 Deleting a versioned bucket needs its versions removed first; `force_destroy`
 is false there too.
+
+Emptying it in advance does not work, and `make destroy` no longer tries: the
+other eight stacks each rewrite their state object into this bucket on every
+`terraform destroy`, including the runs where they have nothing left to delete,
+so a bucket emptied before an all-stack run refills as the loop passes over them.
+CloudTrail's bucket has the same shape, and that trail keeps writing until its own
+stack deletes it.
+
+So the target treats `BucketNotEmpty` as a retry: it empties the bucket named in
+the error and runs that one stack again, which converges because by then nothing
+is left to write to it. By hand, the same thing — empty the bucket after the
+failure and repeat the single stack:
+
+```bash
+make destroy STACK=bootstrap
+```
 
 ## 4. What Terraform does not own
 
@@ -451,3 +491,8 @@ VPC (free), and Cost Explorer itself. Everything else measured zero.
   (§ 3.9).
 - **Volumes and snapshots you have not decided about.** Everything else here can
   be rebuilt from this repository in two to three hours; a database cannot.
+  `make destroy` deletes the manual snapshots foundry's own data stack left,
+  because they carry the `Project=foundry` tag § 3.4 describes. A snapshot you
+  want to keep is therefore a snapshot you must copy and untag first — the sweep
+  is deliberately tag-scoped so that another project's snapshots are out of
+  reach.
