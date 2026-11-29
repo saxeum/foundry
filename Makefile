@@ -19,7 +19,7 @@ ENV ?= staging
 # TF_VAR_* and CLOUDFLARE_API_TOKEN visible to Terraform.
 LOAD_ENV := set -a; if [ -f .env ]; then . ./.env; fi; set +a
 
-.PHONY: help fmt fmt-check validate init plan apply charts-lint charts-test release platform-go-lint platform-go-test template-test scripts-lint new-app onboard-app rds-tunnel eks-tunnel eks-kubeconfig
+.PHONY: help fmt fmt-check validate init plan apply destroy charts-lint charts-test release platform-go-lint platform-go-test template-test scripts-lint new-app onboard-app rds-tunnel eks-tunnel eks-kubeconfig
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_.-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -51,6 +51,14 @@ plan: ## Plan one stack: make plan STACK=network [TF_ARGS=...]
 apply: ## Apply one stack: make apply STACK=network [TF_ARGS=...]
 	@test -n "$(STACK)" || { echo "usage: make apply STACK=<stack> [TF_ARGS=...]"; exit 1; }
 	$(LOAD_ENV); terraform -chdir=terraform/$(STACK) apply $(TF_ARGS)
+
+# Destroys are the human's (docs/runbooks/teardown-aws.md). With no STACK this
+# runs the whole teardown in the runbook's leaf-to-root order; either way it is
+# scripts/destroy.sh that decides: it refuses when a step the loop cannot clear
+# is still outstanding, and asks for a phrase typed back.
+destroy: ## Destroy one stack, or all of them: make destroy [STACK=network] [TF_ARGS=...]
+	@$(LOAD_ENV); AWS_REGION=$(AWS_REGION) KUBECONFIG=$(KUBECONFIG) KUBE_CONTEXT=$(KUBE_CONTEXT) \
+	  ./scripts/destroy.sh "$(STACK)" $(TF_ARGS)
 
 charts-lint: ## Lint every chart with the contract values
 	@for c in $(CHARTS); do helm lint $$c --kube-version 1.37.0 -f $$c/tests/ci-values.yaml || exit 1; done
