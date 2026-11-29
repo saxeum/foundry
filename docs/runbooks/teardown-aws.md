@@ -315,12 +315,17 @@ the destroy cannot delete the provider at all.
 Deleting a versioned bucket needs its versions removed first; `force_destroy`
 is false there too.
 
-Empty it immediately before this stack runs, not before the whole sequence. The
+Emptying it in advance does not work, and `make destroy` no longer tries: the
 other eight stacks each rewrite their state object into this bucket on every
 `terraform destroy`, including the runs where they have nothing left to delete,
-so a bucket emptied for an all-stack run refills as the loop passes over them and
-this step fails with `BucketNotEmpty` while `list-objects-v2` shows nothing at
-all. Empty it again and destroy this stack alone:
+so a bucket emptied before an all-stack run refills as the loop passes over them.
+CloudTrail's bucket has the same shape, and that trail keeps writing until its own
+stack deletes it.
+
+So the target treats `BucketNotEmpty` as a retry: it empties the bucket named in
+the error and runs that one stack again, which converges because by then nothing
+is left to write to it. By hand, the same thing — empty the bucket after the
+failure and repeat the single stack:
 
 ```bash
 make destroy STACK=bootstrap

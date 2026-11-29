@@ -160,7 +160,68 @@ printf '%s — type "%s" to confirm: ' "${stack:-the whole teardown}" "$phrase"
 read -r answer
 [ "$answer" = "$phrase" ] || fail "aborted"
 
+# Versioned buckets cannot be emptied in advance of a run: CloudTrail keeps
+# writing to its own, and the eight finished stacks rewrite their state object
+# into the state bucket on every destroy, including the ones with nothing left to
+# do. So empty-on-failure is the only thing that converges — the destroy empties
+# the bucket that refused and runs the same stack again.
+empty_bucket() {
+  local bucket=$1
+  echo "== emptying $bucket"
+  python3 - "$bucket" "$region" <<'PY'
+import sys
+import boto3
+
+s3 = boto3.client("s3", region_name=sys.argv[2])
+bucket = sys.argv[1]
+for attempt in range(6):
+    batch = []
+    for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket):
+        batch += [{"Key": v["Key"], "VersionId": v["VersionId"]} for v in page.get("Versions", [])]
+        batch += [{"Key": m["Key"], "VersionId": m["VersionId"]} for m in page.get("DeleteMarkers", [])]
+        while len(batch) >= 900:
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": batch[:900], "Quiet": True})
+            batch = batch[900:]
+    if batch:
+        s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+    left = [v for p in s3.get_paginator("list_object_versions").paginate(Bucket=bucket)
+            for v in p.get("Versions", []) + p.get("DeleteMarkers", [])]
+    if not left:
+        sys.exit(0)
+    print(f"   attempt {attempt + 1}: {len(left)} left")
+sys.exit(1)
+PY
+}
+
+# Output streams as it happens and is also kept, because the one thing worth
+# reading afterwards is the name of the bucket that refused.
+destroy_stack() {
+  local s=$1 attempt log rc bucket
+  for attempt in 1 2 3; do
+    log=$(mktemp)
+    # errexit off for the pipeline: its status is the thing being inspected, and
+    # under set -e a failed destroy would end the script before rc is read.
+    set +e
+    terraform -chdir="terraform/$s" destroy -auto-approve "${extra[@]}" 2>&1 | tee "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    if [ "$rc" = 0 ]; then
+      rm -f "$log"
+      return 0
+    fi
+    bucket=$(sed -n 's/.*deleting S3 Bucket (\([^)]*\)).*/\1/p' "$log" | head -1)
+    if [ -z "$bucket" ] || [ "$attempt" -ge 3 ]; then
+      rm -f "$log"
+      echo "$s failed and there is nothing to retry: see above" >&2
+      return "$rc"
+    fi
+    echo "== $s: $bucket refused to delete; emptying it and retrying" >&2
+    empty_bucket "$bucket" || { echo "could not empty $bucket; $s is still standing" >&2; rm -f "$log"; return 1; }
+    rm -f "$log"
+  done
+}
+
 for s in "${scope[@]}"; do
   echo "== $s"
-  terraform -chdir="terraform/$s" destroy "${extra[@]}"
+  destroy_stack "$s"
 done
