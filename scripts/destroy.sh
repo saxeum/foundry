@@ -103,13 +103,19 @@ check() {
     [ -z "$sgs" ] || add "§ 3.6: the VPC will not delete while these exist — $sgs"
     ;;
   bootstrap)
-    # One call, not one get-role per role: this account has 79 of them, and at a
-    # second each the check sat silent for a minute and a half and read as a hang.
-    local shared
-    shared=$(aws iam list-roles --output text --query \
-      'Roles[?contains(to_string(AssumeRolePolicyDocument), `token.actions.githubusercontent.com`) && !starts_with(RoleName, `foundry-`)].RoleName' | names)
-    [ -z "$shared" ] \
-      || add "§ 3.9: the GitHub OIDC provider is trusted by $shared — state rm it before bootstrap, or their CI breaks"
+    # Only a managed provider is destroyed by the stack. Where the rebuild adopted
+    # an existing one it appears as data.aws_iam_openid_connect_provider, and then
+    # there is nothing to take out of state and nothing for the destroy to remove.
+    if terraform -chdir=terraform/bootstrap state list | grep -v '^data\.' |
+      grep -q aws_iam_openid_connect_provider; then
+      # One call, not one get-role per role: this account has 79 of them, and at a
+      # second each the check sat silent for a minute and a half and read as a hang.
+      local shared
+      shared=$(aws iam list-roles --output text --query \
+        'Roles[?contains(to_string(AssumeRolePolicyDocument), `token.actions.githubusercontent.com`) && !starts_with(RoleName, `foundry-`)].RoleName' | names)
+      [ -z "$shared" ] \
+        || add "§ 3.9: the GitHub OIDC provider is trusted by $shared — state rm it before bootstrap, or their CI breaks"
+    fi
     ;;
   esac
 }

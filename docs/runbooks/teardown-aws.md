@@ -305,6 +305,13 @@ make destroy STACK=bootstrap
 Only the state bucket and its KMS key are destroyed then; the provider stays,
 unmanaged, and belongs to whoever still trusts it.
 
+After a rebuild the provider may already be unmanaged, adopted by the bootstrap
+stack as `data.aws_iam_openid_connect_provider.github` rather than as a managed
+resource. Then `state rm` fails with “No matching objects found” and there is
+nothing to remove — `terraform -chdir=bootstrap state list | grep
+aws_iam_openid_connect_provider` shows which you have, and a `data.` prefix means
+the destroy cannot delete the provider at all.
+
 Deleting a versioned bucket needs its versions removed first; `force_destroy`
 is false there too.
 
