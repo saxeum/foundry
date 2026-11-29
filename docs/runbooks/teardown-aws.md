@@ -315,6 +315,17 @@ the destroy cannot delete the provider at all.
 Deleting a versioned bucket needs its versions removed first; `force_destroy`
 is false there too.
 
+Empty it immediately before this stack runs, not before the whole sequence. The
+other eight stacks each rewrite their state object into this bucket on every
+`terraform destroy`, including the runs where they have nothing left to delete,
+so a bucket emptied for an all-stack run refills as the loop passes over them and
+this step fails with `BucketNotEmpty` while `list-objects-v2` shows nothing at
+all. Empty it again and destroy this stack alone:
+
+```bash
+make destroy STACK=bootstrap
+```
+
 ## 4. What Terraform does not own
 
 | what | where it comes from | how to remove |
