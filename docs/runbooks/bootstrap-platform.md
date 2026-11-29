@@ -6,6 +6,10 @@
 Terraform or Argo, and no step is run by an agent on `main`.
 **Evidence** every apply's summary goes in the issue or PR comment with the SHA
 it ran against. "It came up" without output is not evidence.
+**Status** followed end to end on 2026-11-29 from an account with none of the
+foundry resources in it: all nine stacks and both app environments. The notes
+marked "after a rebuild" are the steps the first attempt needed and this
+document did not have.
 
 The stack order and the same-account rules are in `docs/plan.md` §7.
 
@@ -325,6 +329,27 @@ with no inbound rules. The apply takes about fifteen minutes.
 The cluster output is needed even before the tunnel: `cluster_endpoint` and
 `bastion_instance_id` are what step 13 forwards.
 
+### After a rebuild: the bastion may never register with SSM
+
+On 2026-11-29 the bastion booted, passed both EC2 status checks, and its console
+showed the agent giving up at six seconds with
+`SSM Agent unable to acquire credentials … Default Host Management …`.
+`describe-instance-information` stayed empty for twenty minutes, so the port
+forward in step 13 failed with `TargetNotConnected`, and nothing in the tunnel's
+output says the bastion is the problem. A reboot fixes it, and it is worth doing
+before step 13 rather than after:
+
+```
+aws ec2 reboot-instances --instance-ids "$(terraform -chdir=terraform/cluster output -raw bastion_instance_id)"
+```
+
+Poll for the condition rather than sleeping — `Online` is the signal, and the
+attribute is absent until the agent registers:
+
+```
+id=$(terraform -chdir=terraform/cluster output -raw bastion_instance_id); until [ "$(aws ssm describe-instance-information --region ap-southeast-2 --filters "Key=InstanceIds,Values=$id" --query 'InstanceInformationList[0].PingStatus' --output text)" = Online ]; do sleep 5; done; echo "$id Online"
+```
+
 ---
 
 ## 11. Edge
@@ -349,6 +374,29 @@ a lifecycle rule.
 
 `CLOUDFLARE_API_TOKEN` is in `.env` for `make apply`, or exported for a direct
 `terraform` run. It is never in the repository.
+
+### After a rebuild: two of these outputs are hand-carried
+
+The certificate and the WAF ACL are created fresh on every rebuild, so their
+ARNs differ from the previous build's, and `foundry-argo` pins both:
+`environments/dev/values.yaml` and `environments/staging/values.yaml` set
+`ingress.certificateArn` and `ingress.wafAclArn` because the chart annotates the
+Ingress with them. Nothing derives them from this stack.
+
+```
+terraform -chdir=terraform/edge output -raw certificate_arn
+```
+
+```
+terraform -chdir=terraform/edge output -raw waf_acl_arn
+```
+
+Put both into a `foundry-argo` PR and merge it before step 14. Until then the LB
+controller creates the ALB and its port-80 listener, then fails the 443 listener
+in a loop with `CertificateNotFound: Certificate 'arn:aws:acm:…' not found`,
+and the Ingresses never get an address — which is why step 16 cannot pass either.
+The ALB log bucket and the role names do not change, so `addons/monitoring`
+needs no edit.
 
 ---
 
@@ -404,6 +452,62 @@ Later P1 targets wrap the two commands as `make eks-tunnel` and
 
 ## 14. Seed Argo and create the ALB
 
+### After a rebuild: the images must exist before the seed
+
+A rebuild starts with an empty ECR while `apps/<app>-<env>.yaml` still names the
+previous build's digests. Seeding Argo in that state creates the migration hook
+Job with a digest that resolves to nothing, and the Job holds the Application's
+sync operation open: `waiting for completion of hook
+batch/Job/app1-api-migrate`, with the pod in `ImagePullBackOff`. Argo retries
+the *stored* operation, so deleting the Job re-creates it with the same dead
+digest, and the Application also carries a deletion finalizer that keeps a
+re-created Application from starting a fresh sync.
+
+The order that works: publish, resolve, then seed.
+
+Publish the commit the registry still pins. Re-running that commit's publish
+job is the pipeline doing its job; pushing to the app's `main` to trigger it is
+not.
+
+```
+gh run list --repo saxeum/app1 --workflow ci --limit 5
+```
+
+```
+gh run rerun <run-id> --repo saxeum/app1 --job <publish-job-id>
+```
+
+`publish` and `publish-web` are separate jobs and re-running one does not re-run
+the other; list the run's jobs and re-run each. Then confirm both repositories
+carry the tag:
+
+```
+aws ecr describe-images --region ap-southeast-2 --repository-name app1-api --query 'imageDetails[].[imageTags[0],imageDigest]' --output text
+```
+
+```
+aws ecr describe-images --region ap-southeast-2 --repository-name app1-web --query 'imageDetails[].[imageTags[0],imageDigest]' --output text
+```
+
+Resolve the declared commits to the digests that now exist. This is the
+`resolve` workflow's own job, dispatched rather than waited for:
+
+```
+gh workflow run resolve --repo saxeum/foundry-argo
+```
+
+It commits to `foundry-argo`'s `main`, and that commit is the deploy: the
+ApplicationSet re-reads it on its next poll. Wait for it before seeding, or the
+first render uses the digests that were already there.
+
+```
+git -C ../foundry-argo log --oneline -1 origin/main
+```
+
+That should be the bot's `resolve: digests for …` commit.
+
+Now the seed:
+
 ```
 kubectl apply -f root/application.yaml --kubeconfig ~/.kube/foundry   # from foundry-argo
 ```
@@ -438,7 +542,20 @@ The app repo is `app1`, created from `templates/app`. The onboarding procedure i
 1. Create `saxeum/app1` from the template.
 2. Set `AWS_PUSH_ROLE_ARN` and `ECR_REGISTRY` on the app repo from the registry
    outputs.
-3. Onboard each environment. In one terminal:
+3. Recreate the OAuth client secret in each namespace. Nothing in either
+   repository creates it: `values/app1-api.yaml` references `app1-oauth` for
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URL`, and the
+   pages that hold those values are outside git. After a rebuild the API pod sits
+   in `CreateContainerConfigError` until it exists.
+
+```
+kubectl -n app1-staging create secret generic app1-oauth --from-literal=GOOGLE_CLIENT_ID=<id> --from-literal=GOOGLE_CLIENT_SECRET=<secret> --from-literal=GOOGLE_REDIRECT_URL=https://app1.foonix.net/api/auth/google/callback
+```
+
+   Repeat with namespace `app1-dev` and
+   `https://dev-app1.foonix.net/api/auth/google/callback`. The redirect URL must
+   match the authorised URI in the Google console exactly.
+4. Onboard each environment. In one terminal:
 
 ```
 make rds-tunnel ENV=staging
@@ -450,12 +567,14 @@ make rds-tunnel ENV=staging
 make onboard-app APP=app1 ENV=staging
 ```
 
-   Repeat with `ENV=dev`. This creates the `app1` database and
+   Repeat with `ENV=dev`, restarting the tunnel for the other database between
+   them: one forward on 15432 at a time. This creates the `app1` database and
    `app1_owner`/`app1_app` roles, and the `<app>-api`, `<app>-owner` and
    `foundry-rds-ca` Secrets in the app namespace.
-4. In `foundry-argo`: add `apps/app1-dev.yaml`, `apps/app1-staging.yaml` (with
-   the image digests) and `clusters/staging/projects/app1.yaml`; merge.
-5. Push the first image. The dev digest PR opens; it auto-merges on the one path.
+5. In `foundry-argo` the tree already exists: `apps/app1-dev.yaml`,
+   `apps/app1-staging.yaml` and `clusters/staging/projects/app1.yaml`. What a
+   rebuild changes is the two environment envelopes in step 11 and the digests
+   in step 14. Merging those is the deploy.
 6. Open the staging promotion PR; a human merges it.
 
 No cluster credential is ever set on the app repo.
@@ -494,6 +613,33 @@ gh run list --repo saxeum/app1 --limit 3
 ```
 
 The last push is green, and its log prints the digest to put in the registry.
+The last push is green, and the `resolve` workflow has turned its commit into the
+digest `apps/<app>-<env>.yaml` declares. If that pull request is not merged, the
+deploy in step 15 did not happen.
+
+---
+
+## 16a. What a rebuild actually created, in practice
+
+`terraform apply` summaries from the 2026-11-29 rebuild, in the order they were
+run. Nine stacks, 103 resources, and about 45 minutes wall clock — 24 of it in
+the two `apply`s that can be run side by side.
+
+| stack | added | wall clock | note |
+|---|---|---|---|
+| `bootstrap` | 9 | 1m | 56s of it is the bucket lifecycle rule |
+| `network` | 21 | <1m | |
+| `account` | 10 | <1m | |
+| `alerts` | 4 | <1m | |
+| `registry` | 8 | <1m | |
+| `data` | 5 | 11m | two RDS instances, created concurrently |
+| `cluster` | 26 | 13m | control plane 5m, node group and addons the rest |
+| `edge` | 19 | 2m | the certificate validated in 23s |
+| `argocd` | 1 | 1m | the pinned chart |
+
+Then, outside Terraform: the SSM agent wait and reboot (§10), two `onboard-app`
+runs, one `app1-oauth` Secret per namespace, one `publish` re-run per component,
+one `resolve` dispatch, the `root` seed and one `edge` apply with `alb_hostname`.
 
 ---
 
@@ -555,6 +701,11 @@ teardown can be mid-flight, and the account belongs to more than one project.
 | Certificate `PENDING_VALIDATION` | Cloudflare record not created or proxied | DNS only, `proxied = false` |
 | App Ingress no hostname | LBC not running or subnet tags missing | `kubectl -n kube-system logs deploy/aws-load-balancer-controller` |
 | Argo `ComparisonError` on values | chart tag or app values do not match the registry pin | the skew check output names the two versions |
+| `TargetNotConnected` on the port forward | the bastion has not registered with SSM | reboot it and wait for `Online` (§10) |
+| `CertificateNotFound` in the LB controller log, Ingresses with no address | `foundry-argo`'s environment envelopes still pin the previous build's certificate ARN | §11 — read the outputs, open the PR, merge it |
+| Argo sync stuck on `waiting for completion of hook batch/Job/app1-api-migrate` | the seed ran before the digests existed, so the hook Job pulls an image that is not in ECR | §14 — publish, then resolve, then seed |
+| `ImagePullBackOff` after a rebuild with the digest already resolved | the Application's stored sync operation carries the old manifest | delete the Application and drop its `resources-finalizer.argocd.argoproj.io` so the ApplicationSet creates a new one |
+| `kubectl` reports a certificate for a cluster you did not build | it used `~/.kube/config`, not `~/.kube/foundry` — a failed `&&` chain skips the `KUBECONFIG` export | pass `--kubeconfig ~/.kube/foundry` explicitly, or name the context |
 
 ---
 
@@ -565,6 +716,7 @@ teardown can be mid-flight, and the account belongs to more than one project.
 - `argocd app list` Synced/Healthy for `app1-dev` and `app1-staging`.
 - `/healthz`, `/readyz` and one authenticated read through the ALB.
 - The HSTS/CSP headers present; the WAF in count mode; the alerts topic
-  subscribed.
+  subscribed; the certificate and `wafAclArn` in `foundry-argo` equal this
+  build's `terraform -chdir=terraform/edge output`.
 - One alarm fired on purpose, and the runbook that answers it named.
 - The next app onboarded from `docs/onboarding.md` without editing the platform.

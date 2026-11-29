@@ -14,6 +14,10 @@ both have expiry.
 Read [§ 4 What Terraform does not own](#4-what-terraform-does-not-own) before
 starting: several resources keep billing after every stack is destroyed.
 
+To bring it back up afterwards, [`bootstrap-platform.md`](bootstrap-platform.md)
+is the other half of this document and has the four steps a rebuild needs that a
+first build does not.
+
 ## 1. What exists
 
 Nine stacks, one S3 state bucket, and resources inside the cluster that AWS
