@@ -103,20 +103,18 @@ check() {
     [ -z "$sgs" ] || add "§ 3.6: the VPC will not delete while these exist — $sgs"
     ;;
   bootstrap)
-    local shared="" r
-    for r in $(aws iam list-roles --query 'Roles[].RoleName' --output text | names); do
-      case $r in foundry-*) continue ;; esac
-      if aws iam get-role --role-name "$r" --query 'Role.AssumeRolePolicyDocument' --output json 2>/dev/null |
-        grep -q token.actions.githubusercontent.com; then
-        shared="$shared $r"
-      fi
-    done
+    # One call, not one get-role per role: this account has 79 of them, and at a
+    # second each the check sat silent for a minute and a half and read as a hang.
+    local shared
+    shared=$(aws iam list-roles --output text --query \
+      'Roles[?contains(to_string(AssumeRolePolicyDocument), `token.actions.githubusercontent.com`) && !starts_with(RoleName, `foundry-`)].RoleName' | names)
     [ -z "$shared" ] \
-      || add "§ 3.9: the GitHub OIDC provider is trusted by$shared — state rm it before bootstrap, or their CI breaks"
+      || add "§ 3.9: the GitHub OIDC provider is trusted by $shared — state rm it before bootstrap, or their CI breaks"
     ;;
   esac
 }
 
+echo "checking the hand-steps before § 3; nothing is destroyed until they are clear" >&2
 for s in "${scope[@]}"; do check "$s"; done
 
 if [ ${#problems[@]} -gt 0 ]; then
