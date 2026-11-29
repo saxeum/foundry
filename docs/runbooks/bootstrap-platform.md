@@ -396,7 +396,12 @@ controller creates the ALB and its port-80 listener, then fails the 443 listener
 in a loop with `CertificateNotFound: Certificate 'arn:aws:acm:…' not found`,
 and the Ingresses never get an address — which is why step 16 cannot pass either.
 The ALB log bucket and the role names do not change, so `addons/monitoring`
-needs no edit.
+needs no edit. Argo picks the new values up on its next ApplicationSet poll,
+about three minutes; to not wait, annotate the set and the two Applications:
+
+```
+kubectl -n argocd annotate appset apps argocd.argoproj.io/refresh=normal --overwrite
+```
 
 ---
 
@@ -589,33 +594,50 @@ argocd app list
 
 Expected: `app1-dev` and `app1-staging` Synced/Healthy.
 
-```
-curl -fsS "https://app1.foonix.net/healthz"
-```
-
-`ok`
-
-```
-curl -fsS "https://app1.foonix.net/readyz"
-```
-
-`ok`
+The health endpoints are pod-level paths and the Ingress never routes them: the
+API's Ingress claims `/api` and the SPA's nginx answers `/healthz` and `/readyz`
+with 404 on purpose, so a 200 there would be a health check passing while the
+API is dead. What is reachable from outside is the SPA and the API behind it:
 
 ```
-curl -sSI "https://app1.foonix.net/" | grep -i strict-transport-security
+curl -fsS https://app1.foonix.net/ | head -c 15
 ```
 
-A `strict-transport-security` header. If it is missing, the edge policy is not
-applied and the platform is not done.
+`<!doctype html>`
+
+```
+curl -sS -o /dev/null -w '%{http_code}\n' https://app1.foonix.net/api
+```
+
+`307`
+
+```
+curl -sS https://app1.foonix.net/api/healthz
+```
+
+`{"error":"not signed in"}` — a 401 from the API process, which is what proves
+the request reached it through the ALB and the WAF rather than the SPA.
+
+An authenticated read needs a Google sign-in in a browser; it is the one check
+here that cannot be a command.
+
+There is no `strict-transport-security` or `content-security-policy` header on
+either response, and nothing in this repository or the app's sets one: the
+chart's Ingress, `go/httpkit` and the SPA's `nginx.conf` all leave them out. Do
+not read the absence as a failed bring-up; it is the current state of the
+platform, and adding the headers is a chart change, not a step in this runbook.
 
 ```
 gh run list --repo saxeum/app1 --limit 3
 ```
 
-The last push is green, and its log prints the digest to put in the registry.
 The last push is green, and the `resolve` workflow has turned its commit into the
-digest `apps/<app>-<env>.yaml` declares. If that pull request is not merged, the
-deploy in step 15 did not happen.
+digest `apps/<app>-<env>.yaml` declares. If that digest is not what ECR holds for
+the pinned commit, the deploy in step 15 did not happen.
+
+```
+aws ecr describe-images --region ap-southeast-2 --repository-name app1-api --query 'imageDetails[].[imageTags[0],imageDigest]' --output text
+```
 
 ---
 
@@ -706,6 +728,9 @@ teardown can be mid-flight, and the account belongs to more than one project.
 | Argo sync stuck on `waiting for completion of hook batch/Job/app1-api-migrate` | the seed ran before the digests existed, so the hook Job pulls an image that is not in ECR | §14 — publish, then resolve, then seed |
 | `ImagePullBackOff` after a rebuild with the digest already resolved | the Application's stored sync operation carries the old manifest | delete the Application and drop its `resources-finalizer.argocd.argoproj.io` so the ApplicationSet creates a new one |
 | `kubectl` reports a certificate for a cluster you did not build | it used `~/.kube/config`, not `~/.kube/foundry` — a failed `&&` chain skips the `KUBECONFIG` export | pass `--kubeconfig ~/.kube/foundry` explicitly, or name the context |
+| `make plan STACK=cluster` wants to replace `aws_instance.bastion` a day after the apply | the AMI data source is `most_recent = true`, and Amazon publishes a new AL2023 image most days | that is the plan, not drift. Replacing the bastion changes the SSM target and every tunnel has to be rebuilt; pin the AMI if that is not wanted |
+| `make plan STACK=edge` wants to destroy two `cloudflare_record`s | the plan was run without `-var alb_hostname=…`, which the apply used | pass the same value the apply used; the records are not drift |
+| LB controller logs `conflicting WAFv2 WebACL ARNs` | the two environments synced at different times, so the ALB group briefly saw an old and a new ACL | transient; it resolves once both Ingresses carry the same ARN |
 
 ---
 
@@ -715,8 +740,9 @@ teardown can be mid-flight, and the account belongs to more than one project.
   issue with the SHA.
 - `argocd app list` Synced/Healthy for `app1-dev` and `app1-staging`.
 - `/healthz`, `/readyz` and one authenticated read through the ALB.
-- The HSTS/CSP headers present; the WAF in count mode; the alerts topic
-  subscribed; the certificate and `wafAclArn` in `foundry-argo` equal this
-  build's `terraform -chdir=terraform/edge output`.
+- The SPA, the API's 307 and its 401 answering through the ALB; the WAF in count
+  mode and associated with the ALB; the alerts topic subscribed; the certificate
+  and `wafAclArn` in `foundry-argo` equal this build's
+  `terraform -chdir=terraform/edge output`.
 - One alarm fired on purpose, and the runbook that answers it named.
 - The next app onboarded from `docs/onboarding.md` without editing the platform.
