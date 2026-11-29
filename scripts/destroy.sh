@@ -40,14 +40,24 @@ else
 fi
 
 # § 2 and § 4 are done through the API, so without it three checks cannot run —
-# and a check that cannot run is not a check that passed.
-for s in "${scope[@]}"; do
-  case $s in argocd | edge | cluster)
-    k version --request-timeout=10s >/dev/null 2>&1 \
-      || fail "kubectl cannot reach $context; § 2 needs the tunnel (make eks-tunnel, make eks-kubeconfig)"
-    ;;
-  esac
-done
+# and a check that cannot run is not a check that passed. Unless the cluster has
+# already been destroyed, in which case there is no API to ask and nothing to ask
+# it about: the namespaces, PVCs and Ingresses went with it, and demanding a
+# tunnel to a cluster that no longer exists only blocks the stacks still standing.
+cluster_live=0
+if terraform -chdir=terraform/cluster state list 2>/dev/null | grep -v '^data\.' | grep -q 'aws_eks_cluster\.'; then
+  cluster_live=1
+fi
+
+if [ "$cluster_live" = 1 ]; then
+  for s in "${scope[@]}"; do
+    case $s in argocd | edge | cluster)
+      k version --request-timeout=10s >/dev/null 2>&1 \
+        || fail "kubectl cannot reach $context; § 2 needs the tunnel (make eks-tunnel, make eks-kubeconfig)"
+      ;;
+    esac
+  done
+fi
 
 problems=()
 add() { problems+=("$1"); }
@@ -57,18 +67,24 @@ add() { problems+=("$1"); }
 check() {
   case $1 in
   argocd)
+    [ "$cluster_live" = 1 ] || return 0
     local apps
     apps=$(k get applications -n argocd -o name 2>/dev/null | names)
     [ -z "$apps" ] || add "§ 2: Argo Applications still exist — $apps"
     ;;
   edge)
-    local ings albs
-    ings=$(k get ingress -A -o name 2>/dev/null | names)
+    # The ALB is checked through the API either way: it outlives the cluster and
+    # keeps billing, so it is the one thing here that does not stop mattering.
+    local albs ings=""
     albs=$(awsq elbv2 describe-load-balancers --query 'length(LoadBalancers)' --output text)
+    if [ "$cluster_live" = 1 ]; then
+      ings=$(k get ingress -A -o name 2>/dev/null | names)
+    fi
     [ -z "$ings" ] && [ "$albs" = 0 ] \
-      || add "§ 2: ${albs:-?} load balancer(s) and $ings still up — the ALB outlives this stack and bills hourly"
+      || add "§ 2: ${albs:-?} load balancer(s) still up${ings:+ and $ings} — the ALB outlives this stack and bills hourly"
     ;;
   cluster)
+    [ "$cluster_live" = 1 ] || return 0
     local pvcs
     pvcs=$(k get pvc -A -o name 2>/dev/null | names)
     [ -z "$pvcs" ] || add "§ 4: PVCs still bound — $pvcs (the EBS volumes they hold outlive the cluster)"
@@ -93,7 +109,8 @@ check() {
     ;;
   network)
     local vpc sgs
-    vpc=$(terraform -chdir=terraform/network output -raw vpc_id)
+    vpc=$(terraform -chdir=terraform/network output -raw vpc_id 2>/dev/null || true)
+    [ -n "$vpc" ] || return 0
     # Only the LB controller's groups: the stack's own are named $-nodes and
     # $-ssm-bastion, and the NAT's ENI is in this VPC too, so an ENI check here
     # would fail on the resources the destroy is about to remove.
