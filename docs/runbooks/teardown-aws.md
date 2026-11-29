@@ -163,16 +163,24 @@ volumes must be reclaimed first (see § 6).
 
 ### 3.4 `data`
 
-Deletion protection is on, and staging takes a final snapshot, so this is
-deliberate two-step:
+Deletion protection is on, and staging takes a final snapshot, so this is a
+deliberate two-step. The change goes on a **throwaway** branch and never on
+`main`: the databases are about to be destroyed, so the weakening has no merge
+to be reviewed by and would silently leave the next rebuild unprotected.
 
 ```bash
-# in a branch, and merged like any other change:
+# throwaway branch, not merged:
 #   deletion_protection = false
 #   skip_final_snapshot = false     (it is already false for staging, true for dev)
 terraform -chdir=data apply
 terraform -chdir=data destroy
+git checkout main -- terraform/data/main.tf
 ```
+
+Do not open a PR for that branch. `terraform/data/main.tf` is the one file in
+this procedure that is edited and then reverted, and a docs branch that carried
+the edit once rebuilt a platform whose databases had no deletion protection and
+no final snapshot.
 
 `dev` is destroyed with `skip_final_snapshot = true` on purpose; if you want a
 copy, change it in the same branch before the destroy.

@@ -109,11 +109,11 @@ resource "aws_db_instance" "postgres" {
   apply_immediately          = false
   auto_minor_version_upgrade = true
 
-  # TEARDOWN, LOCAL ONLY: flipped so the destroy is a single step and leaves no
-  # snapshot behind. Neither value belongs on a platform that is staying up.
-  deletion_protection       = false
-  skip_final_snapshot       = true
-  final_snapshot_identifier = null
+  # A destroy is a two-step by design. The seven-day point-in-time window is the
+  # recovery path; a final snapshot is the belt to that braces for staging.
+  deletion_protection       = true
+  skip_final_snapshot       = each.key == "dev"
+  final_snapshot_identifier = each.key == "dev" ? null : "${var.project}-${each.key}-final"
   copy_tags_to_snapshot     = true
 
   performance_insights_enabled    = true
