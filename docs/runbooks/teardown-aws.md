@@ -195,6 +195,13 @@ no final snapshot.
 `dev` is destroyed with `skip_final_snapshot = true` on purpose; if you want a
 copy, change it in the same branch before the destroy.
 
+The snapshot staging leaves behind does not survive the teardown: once this stack
+has gone, `make destroy` deletes every manual snapshot tagged `Project=foundry`,
+which is also how it verifies the snapshot was taken at all. A database is the one
+thing here this repository cannot rebuild, so if you want to keep one, copy it and
+strip that tag before the destroy — the sweep skips anything not tagged foundry,
+and it never touches automated snapshots, which AWS refuses to delete directly.
+
 ### 3.5 `registry`
 
 ```bash
@@ -484,3 +491,8 @@ VPC (free), and Cost Explorer itself. Everything else measured zero.
   (§ 3.9).
 - **Volumes and snapshots you have not decided about.** Everything else here can
   be rebuilt from this repository in two to three hours; a database cannot.
+  `make destroy` deletes the manual snapshots foundry's own data stack left,
+  because they carry the `Project=foundry` tag § 3.4 describes. A snapshot you
+  want to keep is therefore a snapshot you must copy and untag first — the sweep
+  is deliberately tag-scoped so that another project's snapshots are out of
+  reach.

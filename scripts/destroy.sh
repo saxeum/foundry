@@ -7,13 +7,15 @@
 # OIDC provider other projects trust).
 #
 # Destroys are the human's: it prints the order, then wants a phrase typed back,
-# and refuses without a terminal.
+# and refuses without a terminal. A manual snapshot the data stack left behind is
+# swept once that stack is gone — see sweep_snapshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ORDER=(argocd edge cluster data registry network account alerts bootstrap)
 
 region=${AWS_REGION:-ap-southeast-2}
+project=${PROJECT:-foundry}
 kubeconfig=${KUBECONFIG:-$HOME/.kube/foundry}
 context=${KUBE_CONTEXT:-foundry-staging}
 
@@ -221,7 +223,42 @@ destroy_stack() {
   done
 }
 
+# § 3.4's staging destroy takes a final snapshot on purpose, and a snapshot is the
+# one thing here a rebuild cannot recover (the runbook's § 7). This teardown does
+# not keep it, so delete it as soon as the stack that made it has gone. They are
+# found by the Project tag the stacks set and copy_tags_to_snapshot carries, so
+# nothing belonging to another project is touched; automated snapshots are left
+# alone because AWS refuses to delete those directly (§ 4a).
+sweep_snapshots() {
+  local ids id
+  ids=$(awsq rds describe-db-snapshots --snapshot-type manual --output json |
+    python3 -c 'import json, sys
+project = sys.argv[1]
+snapshots = json.load(sys.stdin)["DBSnapshots"]
+# A zero here has to mean "none left", not "the field is not called Status".
+if snapshots and not any("Status" in s for s in snapshots):
+    sys.exit("describe-db-snapshots has no Status field; the snapshot filter is wrong")
+for snapshot in snapshots:
+    tags = snapshot.get("TagList") or []
+    if snapshot.get("Status") != "available":
+        continue
+    if any(t.get("Key") == "Project" and t.get("Value") == project for t in tags):
+        print(snapshot["DBSnapshotIdentifier"])' "$project")
+  if [ -z "$ids" ]; then
+    echo "== no $project snapshots to delete"
+    return 0
+  fi
+  for id in $ids; do
+    if awsq rds delete-db-snapshot --db-snapshot-identifier "$id" >/dev/null; then
+      echo "== deleted snapshot $id"
+    else
+      echo "!! could not delete snapshot $id — it outlives the teardown, check it by hand" >&2
+    fi
+  done
+}
+
 for s in "${scope[@]}"; do
   echo "== $s"
   destroy_stack "$s"
+  if [ "$s" = data ]; then sweep_snapshots; fi
 done

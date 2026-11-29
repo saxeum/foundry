@@ -9,6 +9,7 @@ STACKS := bootstrap account alerts network registry data cluster edge argocd
 BACKEND_STACKS := account alerts network registry data cluster edge argocd
 CHARTS := charts/app-api charts/app-web
 
+PROJECT ?= foundry
 STACK ?=
 TF_ARGS ?=
 APP ?=
@@ -57,7 +58,7 @@ apply: ## Apply one stack: make apply STACK=network [TF_ARGS=...]
 # scripts/destroy.sh that decides: it refuses when a step the loop cannot clear
 # is still outstanding, and asks for a phrase typed back.
 destroy: ## Destroy one stack, or all of them: make destroy [STACK=network] [TF_ARGS=...]
-	@$(LOAD_ENV); AWS_REGION=$(AWS_REGION) KUBECONFIG=$(KUBECONFIG) KUBE_CONTEXT=$(KUBE_CONTEXT) \
+	@$(LOAD_ENV); AWS_REGION=$(AWS_REGION) PROJECT=$(PROJECT) KUBECONFIG=$(KUBECONFIG) KUBE_CONTEXT=$(KUBE_CONTEXT) \
 	  ./scripts/destroy.sh "$(STACK)" $(TF_ARGS)
 
 charts-lint: ## Lint every chart with the contract values
